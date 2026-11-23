@@ -12,6 +12,17 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Typy raportu e-ZLA (testy mapowania) - biblioteki ladowane w czasie dzialania z katalogu glownego projektu (ModuleInit). -->
+    <Reference Include="InsERT.Moria.Kadry">
+      <HintPath>..\NexoBridge\NexoDLLs\InsERT.Moria.Kadry.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="InsERT.Mox.Core">
+      <HintPath>..\NexoBridge\NexoDLLs\InsERT.Mox.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\NexoBridge\NexoBridge.csproj" />
   </ItemGroup>
 </Project>
