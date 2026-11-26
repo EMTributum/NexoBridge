@@ -285,6 +285,7 @@ namespace NexoBridge
                 builder.Services.AddSingleton<OfficeReportsSqlService>();
                 builder.Services.AddSingleton<KadryPodstawyZusSqlService>();
                 builder.Services.AddSingleton<KadryPotraceniaSqlService>();
+                builder.Services.AddSingleton<SprawozdaniaSqlService>();
                 builder.Services.AddSingleton<KadryEzlaService>();
                 builder.Services.AddHttpClient<NexoBridgeErrorReporter>();
                 builder.Services.AddHttpClient<RcpSourceClient>();
@@ -349,6 +350,7 @@ namespace NexoBridge
                 app.MapOfficeReportsEndpoints();
                 app.MapKadryPodstawyZusEndpoints();
                 app.MapKadryPotraceniaEndpoints();
+                app.MapSprawozdaniaEndpoints();
                 app.MapKadryEzlaEndpoints();
 
                 Log.Information("NexoBridge nasłuchuje na porcie 5000...");
