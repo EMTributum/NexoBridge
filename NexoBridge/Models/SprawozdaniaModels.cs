@@ -262,6 +262,22 @@ namespace NexoBridge.Models
         [JsonPropertyName("obroty_ma_010")]
         public decimal? ObrotyMa010 { get; set; }
 
+        /// <summary>Zwiększenia środków trwałych w roku (obroty Wn kont 010/011, dekrety i PK, bez BO i miesiąca 13).</summary>
+        [JsonPropertyName("obroty_wn_010")]
+        public decimal? ObrotyWn010 { get; set; }
+
+        /// <summary>Saldo kont 010/011 na koniec okresu (z BO); null, gdy brak zapisów na tych kontach.</summary>
+        [JsonPropertyName("srodki_trwale_brutto")]
+        public decimal? SrodkiTrwaleBrutto { get; set; }
+
+        /// <summary>Saldo kont 070/071 na koniec okresu jako wartość dodatnia; null, gdy brak zapisów.</summary>
+        [JsonPropertyName("umorzenie_srodkow_trwalych")]
+        public decimal? UmorzenieSrodkowTrwalych { get; set; }
+
+        /// <summary>Średnioroczne zatrudnienie w etatach za rok sprawozdania (Gratyfikant w tej samej bazie); null, gdy brak danych.</summary>
+        [JsonPropertyName("zatrudnienie_srednioroczne")]
+        public decimal? ZatrudnienieSrednioroczne { get; set; }
+
         [JsonPropertyName("firma")]
         public SprawozdaniaFirma Firma { get; set; }
 

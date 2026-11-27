@@ -202,7 +202,8 @@ namespace NexoBridge.Services
             if (!bilansOk) braki.Add("odmiana_bilansu_nieobslugiwana");
             if (!rzisOk) braki.Add("odmiana_rzis_nieobslugiwana");
 
-            foreach (string klucz in SprawozdaniaLogic.BilansKlucze.Concat(SprawozdaniaLogic.RzisKlucze))
+            foreach (string klucz in SprawozdaniaLogic.BilansKlucze.Concat(SprawozdaniaLogic.BilansKluczeNowe)
+                .Concat(SprawozdaniaLogic.RzisKlucze).Concat(SprawozdaniaLogic.RzisKluczeNowe))
             {
                 response.Kwoty[klucz] = new SprawozdaniaKwota();
             }
@@ -212,15 +213,8 @@ namespace NexoBridge.Services
             if (bilans.Od != rzis.Od || bilans.Do != rzis.Do) braki.Add("rzis_inny_okres");
             if (!bilans.PelnyOkres || !rzis.PelnyOkres) braki.Add("okres_niepelny");
 
-            try
-            {
-                response.ObrotyMa010 = await ObrotyMa010Async(connection, bilans, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                braki.Add("brak_obrotow_010");
-                Log.Warning(ex, "Odczyt obrotów Ma konta 010 nie powiódł się (Baza: {Database}, Bilans: {Id}): {Message}", canonical, bilansId, ex.GetBaseException().Message);
-            }
+            await WypelnijSrodkiTrwaleAsync(connection, canonical, bilans, response, cancellationToken);
+            await WypelnijZatrudnienieAsync(connection, canonical, rok, response, cancellationToken);
 
             await WypelnijFirmeIZasadyAsync(connection, dane, bilans, rzis, rok, response, cancellationToken);
 
@@ -450,7 +444,7 @@ namespace NexoBridge.Services
             }
             if (!role.Values.Contains(SprawozdaniaLogic.RolaBiezacy)) response.Braki.Add(czyBilans ? "bilans_brak_kolumny_biezacej" : "rzis_brak_kolumny_biezacej");
 
-            var potrzebneKody = SprawozdaniaLogic.KodyPozycji(czyBilans, sprawozdanie.Odmiana).Values.SelectMany(k => k).ToHashSet(StringComparer.Ordinal);
+            var potrzebneKody = SprawozdaniaLogic.WszystkieKody(czyBilans, sprawozdanie.Odmiana);
             var poleIds = pola.Where(p => potrzebneKody.Contains(p.Kod)).Select(p => p.Id).ToList();
 
             var wartosci = new Dictionary<(int PoleId, string Rola), decimal?>();
@@ -470,26 +464,32 @@ namespace NexoBridge.Services
             foreach (var (klucz, kwota) in SprawozdaniaLogic.WyliczKwoty(czyBilans, sprawozdanie.Odmiana, pola, wartosci))
             {
                 response.Kwoty[klucz] = new SprawozdaniaKwota { Biezacy = kwota.Biezacy, Poprzedni = kwota.Poprzedni };
-                if (kwota.Biezacy == null) response.Braki.Add("brak_kwoty_" + klucz);
+                // nowe pozycje: brak kodu w odmianie (np. RZiS kalkulacyjny) to nie "brak danych" - tylko null
+                bool nowa = czyBilans ? SprawozdaniaLogic.BilansKluczeNowe.Contains(klucz) : SprawozdaniaLogic.RzisKluczeNowe.Contains(klucz);
+                bool wOdmianie = !nowa || (SprawozdaniaLogic.KodyPozycjiNowe(czyBilans, sprawozdanie.Odmiana)?.ContainsKey(klucz) ?? false);
+                if (kwota.Biezacy == null && wOdmianie) response.Braki.Add("brak_kwoty_" + klucz);
             }
         }
 
-        /// <summary>Suma obrotów Ma konta syntetycznego 010 (z analitykami) w okresie bilansu: dekrety i PK, wszystkie statusy,
-        /// data zapisu w okresie, bez bilansu otwarcia i korekty BO oraz bez miesiąca 13 (tak jak w prototypie Konsoli).</summary>
-        private static async Task<decimal> ObrotyMa010Async(SqlConnection connection, Wyliczone bilans, CancellationToken ct)
+        /// <summary>Zapisy kont syntetycznych o podanych numerach (z analitykami) w okresie obrachunkowym bilansu do końca okresu,
+        /// zagregowane po typie dokumentu, miesiącu 13 i tym, czy data zapisu jest w okresie sprawozdania.</summary>
+        private static async Task<SprawozdaniaLogic.WynikKonta> KontoAsync(SqlConnection connection, Wyliczone bilans, string[] numery, CancellationToken ct)
         {
             if (bilans.Od == null || bilans.Do == null) throw new InvalidOperationException("Bilans bez okresu.");
+            // numery pochodzą ze stałych w SprawozdaniaLogic (nie z żądania)
+            string numeryIn = string.Join(",", numery.Select(n => "N'" + n + "'"));
             var rows = await QueryAsync(connection, $@"
-                SELECT b.Typ AS DokTyp, b.TrzynastyMiesiac AS T13, SUM(ISNULL(p.KwotaMaWWalucieBazowej, ISNULL(p.KwotaMa, 0))) AS Ma
+                SELECT b.Typ AS DokTyp, b.TrzynastyMiesiac AS T13, CASE WHEN b.DataZapisu >= @od THEN 1 ELSE 0 END AS WOkresie,
+                       SUM(ISNULL(p.KwotaWinienWWalucieBazowej, ISNULL(p.KwotaWinien, 0))) AS Wn,
+                       SUM(ISNULL(p.KwotaMaWWalucieBazowej, ISNULL(p.KwotaMa, 0))) AS Ma
                 FROM {Schema}PozycjeDokumentowKsiegowych p
                 JOIN {Schema}GrupyPozycjiDokumentowKsiegowych g ON g.Id = p.Grupa_Id
                 JOIN {Schema}BazoweDokumentyKsiegowe b ON b.Id = g.DokumentKsiegowy_Id
                 JOIN {Schema}KontaKsiegowe k ON k.Id = p.Konto_Id
                 JOIN {Schema}DefinicjeKontKsiegowych d ON d.Id = k.Definicja_Id
                 JOIN {Schema}DefinicjeKontKsiegowych s ON s.Id = ISNULL(d.KontoSyntetyczne_Id, d.Id)
-                WHERE s.Numer = N'010' AND s.Poziom = 1 AND b.OkresObrachunkowy_Id = @oo
-                  AND b.DataZapisu >= @od AND b.DataZapisu < @do
-                GROUP BY b.Typ, b.TrzynastyMiesiac",
+                WHERE s.Numer IN ({numeryIn}) AND s.Poziom = 1 AND b.OkresObrachunkowy_Id = @oo AND b.DataZapisu < @do
+                GROUP BY b.Typ, b.TrzynastyMiesiac, CASE WHEN b.DataZapisu >= @od THEN 1 ELSE 0 END",
                 p =>
                 {
                     p.AddWithValue("@oo", bilans.OkresObrachunkowyId);
@@ -497,14 +497,111 @@ namespace NexoBridge.Services
                     p.AddWithValue("@do", bilans.Do.Value.Date.AddDays(1));
                 }, ct);
 
-            decimal suma = 0m;
-            foreach (var r in rows)
+            return SprawozdaniaLogic.LiczKonto(rows.Select(r => new SprawozdaniaLogic.ZapisKonta
             {
-                int typ = Convert.ToInt32(r["DokTyp"], CultureInfo.InvariantCulture);
-                bool trzynasty = r["T13"] != null && Convert.ToBoolean(r["T13"], CultureInfo.InvariantCulture);
-                if ((typ == 1 || typ == 2) && !trzynasty) suma += Dec(r["Ma"]) ?? 0m;
+                Typ = Convert.ToInt32(r["DokTyp"], CultureInfo.InvariantCulture),
+                TrzynastyMiesiac = r["T13"] != null && Convert.ToBoolean(r["T13"], CultureInfo.InvariantCulture),
+                WOkresie = Convert.ToInt32(r["WOkresie"], CultureInfo.InvariantCulture) == 1,
+                Wn = Dec(r["Wn"]) ?? 0m,
+                Ma = Dec(r["Ma"]) ?? 0m,
+            }).ToList());
+        }
+
+        /// <summary>Obroty Wn/Ma kont 010/011 w roku oraz salda 010/011 (brutto) i 070/071 (umorzenie) na koniec okresu bilansu.
+        /// Numery kont zależą od planu kont bazy (010 albo 011, 070 albo 071). Brak zapisów na kontach = null + kod braku.</summary>
+        private static async Task WypelnijSrodkiTrwaleAsync(
+            SqlConnection connection, string baza, Wyliczone bilans, SprawozdaniaSzczegolyResponse response, CancellationToken ct)
+        {
+            try
+            {
+                var st = await KontoAsync(connection, bilans, SprawozdaniaLogic.KontaSrodkowTrwalych, ct);
+                response.ObrotyMa010 = st.ObrotyMa;
+                response.ObrotyWn010 = st.ObrotyWn;
+                if (st.SaZapisy) response.SrodkiTrwaleBrutto = st.Saldo; else response.Braki.Add("brak_srodkow_trwalych_brutto");
             }
-            return suma;
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                response.Braki.Add("brak_obrotow_010");
+                Log.Warning(ex, "Odczyt kont środków trwałych nie powiódł się (Baza: {Database}, Bilans: {Id}): {Message}", baza, bilans.Id, ex.GetBaseException().Message);
+            }
+
+            try
+            {
+                var um = await KontoAsync(connection, bilans, SprawozdaniaLogic.KontaUmorzenia, ct);
+                if (um.SaZapisy) response.UmorzenieSrodkowTrwalych = -um.Saldo; else response.Braki.Add("brak_umorzenia_srodkow_trwalych");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                response.Braki.Add("brak_umorzenia_srodkow_trwalych");
+                Log.Warning(ex, "Odczyt kont umorzenia nie powiódł się (Baza: {Database}, Bilans: {Id}): {Message}", baza, bilans.Id, ex.GetBaseException().Message);
+            }
+        }
+
+        /// <summary>Zatrudnienie średnioroczne z Gratyfikanta (umowy o pracę Typ=1 + kalendarz etatu); metoda w SprawozdaniaLogic.
+        /// Baza bez tabel Gratyfikanta albo bez umów o pracę = null + brak_zatrudnienia; błąd odczytu = blad_zatrudnienia.</summary>
+        private static async Task WypelnijZatrudnienieAsync(
+            SqlConnection connection, string baza, int rok, SprawozdaniaSzczegolyResponse response, CancellationToken ct)
+        {
+            try
+            {
+                // Tylko ciągi (umowa główna + aneksy), w których jakakolwiek umowa może obowiązywać w roku sprawozdania; cały ciąg
+                // zostaje (umowa główna potrzebna jest do wyboru aneksu i do etatu, gdy aneks nie ma własnego wiersza kalendarza).
+                var umowyRows = await QueryAsync(connection, $@"
+                    SELECT u.Id, u.JestRozwiazana, u.DataRozwiazania, u.PierwszyDzienObowiazywania, u.OstatniDzienObowiazywania,
+                           g.UmowaGlowna_Id
+                    FROM {Schema}UmowyPracownicze u
+                    JOIN {Schema}UmowyPracownicze_UmowaPracowniczaGr g ON g.Id = u.Id
+                    WHERE u.Typ = 1 AND ISNULL(g.UmowaGlowna_Id, u.Id) IN (
+                        SELECT ISNULL(g2.UmowaGlowna_Id, u2.Id)
+                        FROM {Schema}UmowyPracownicze u2
+                        JOIN {Schema}UmowyPracownicze_UmowaPracowniczaGr g2 ON g2.Id = u2.Id
+                        WHERE u2.Typ = 1 AND u2.PierwszyDzienObowiazywania <= @koniec
+                          AND (u2.OstatniDzienObowiazywania IS NULL OR u2.OstatniDzienObowiazywania >= @poczatek))",
+                    p =>
+                    {
+                        p.AddWithValue("@poczatek", new DateTime(rok, 1, 1));
+                        p.AddWithValue("@koniec", new DateTime(rok, 12, 31));
+                    }, ct);
+                if (umowyRows.Count == 0)
+                {
+                    response.Braki.Add("brak_zatrudnienia");
+                    return;
+                }
+
+                var etatyRows = await QueryAsync(connection, $@"
+                    SELECT k.UmowaPracownicza_Id, k.DataOd, k.Lp, w.Licznik, w.Mianownik
+                    FROM {Schema}KalendarzeWUmowiePracowniczej k
+                    JOIN {Schema}WymiaryZatrudnien w ON w.Id = k.WymiarZatrudnienia_Id
+                    WHERE k.UmowaPracownicza_Id IN ({IdList(umowyRows.Select(r => Convert.ToInt32(r["Id"], CultureInfo.InvariantCulture)))})", null, ct);
+
+                var umowy = umowyRows.Select(r => new SprawozdaniaLogic.UmowaPracy
+                {
+                    Id = Convert.ToInt32(r["Id"], CultureInfo.InvariantCulture),
+                    UmowaGlownaId = Int(r["UmowaGlowna_Id"]),
+                    PierwszyDzien = Date(r["PierwszyDzienObowiazywania"]),
+                    OstatniDzien = Date(r["OstatniDzienObowiazywania"]),
+                    Rozwiazana = r["JestRozwiazana"] != null && Convert.ToBoolean(r["JestRozwiazana"], CultureInfo.InvariantCulture),
+                    DataRozwiazania = Date(r["DataRozwiazania"]),
+                }).ToList();
+                var etaty = etatyRows.Where(r => r["DataOd"] != null).Select(r => new SprawozdaniaLogic.EtatUmowy
+                {
+                    UmowaId = Convert.ToInt32(r["UmowaPracownicza_Id"], CultureInfo.InvariantCulture),
+                    DataOd = Date(r["DataOd"]).Value,
+                    Lp = Int(r["Lp"]) ?? 0,
+                    Licznik = Dec(r["Licznik"]) ?? 0m,
+                    Mianownik = Dec(r["Mianownik"]) ?? 1m,
+                }).ToList();
+                response.ZatrudnienieSrednioroczne = SprawozdaniaLogic.ZatrudnienieSrednioroczne(rok, umowy, etaty);
+            }
+            catch (SqlException ex) when (ex.Number == 208)
+            {
+                response.Braki.Add("brak_zatrudnienia"); // baza bez tabel Gratyfikanta
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                response.Braki.Add("blad_zatrudnienia");
+                Log.Warning(ex, "Odczyt zatrudnienia nie powiódł się (Baza: {Database}, Rok: {Year}): {Message}", baza, rok, ex.GetBaseException().Message);
+            }
         }
 
         // ------------------------------------------------------------------------------------------------

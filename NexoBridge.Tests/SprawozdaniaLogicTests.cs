@@ -124,7 +124,7 @@ namespace NexoBridge.Tests
         public void WyliczKwoty_OdmianaNieobslugiwana_WszystkoNull()
         {
             var kwoty = SprawozdaniaLogic.WyliczKwoty(true, SprawozdaniaLogic.BilansMikro, new[] { P(1, "Aktywa_B_I") }, W((1, "biezacy", 5m)));
-            Assert.Equal(SprawozdaniaLogic.BilansKlucze.Length, kwoty.Count);
+            Assert.Equal(SprawozdaniaLogic.BilansKlucze.Length + SprawozdaniaLogic.BilansKluczeNowe.Length, kwoty.Count);
             Assert.All(kwoty.Values, k => { Assert.Null(k.Biezacy); Assert.Null(k.Poprzedni); });
         }
 
@@ -210,5 +210,236 @@ namespace NexoBridge.Tests
         [InlineData(null, null, null)]
         public void KontynuacjaZagrozona(bool? brakOkolicznosci, string opis, bool? oczekiwane)
             => Assert.Equal(oczekiwane, SprawozdaniaLogic.KontynuacjaZagrozona(brakOkolicznosci, opis));
+
+        // ---- nowe pozycje (etap 2a) ----
+
+        [Theory]
+        [InlineData(SprawozdaniaLogic.BilansStandardowy, "kapital_wlasny", "Pasywa_A")]
+        [InlineData(SprawozdaniaLogic.BilansStandardowy, "kapital_z_aktualizacji_wyceny", "Pasywa_A_III")]
+        [InlineData(SprawozdaniaLogic.BilansStandardowy, "srodki_trwale_w_budowie", "Aktywa_A_II_2")]
+        [InlineData(SprawozdaniaLogic.BilansStandardowy, "kredyty_i_pozyczki_dlugoterminowe", "Pasywa_B_II_3_A")]
+        [InlineData(SprawozdaniaLogic.BilansStandardowy, "kredyty_i_pozyczki_krotkoterminowe", "Pasywa_B_III_3_A")]
+        [InlineData(SprawozdaniaLogic.BilansCitEstonski, "kredyty_i_pozyczki_dlugoterminowe", "Pasywa_B_II_3_A")]
+        [InlineData(SprawozdaniaLogic.BilansMale, "kapital_zapasowy", "Pasywa_A_II")]
+        [InlineData(SprawozdaniaLogic.BilansMale, "srodki_trwale", "Aktywa_A_II_1")]
+        [InlineData(SprawozdaniaLogic.BilansMale, "kredyty_i_pozyczki_dlugoterminowe", "Pasywa_B_II_1")]
+        [InlineData(SprawozdaniaLogic.BilansMale, "kredyty_i_pozyczki_krotkoterminowe", "Pasywa_B_III_A")]
+        public void KodyPozycjiNowe_Bilans(string odmiana, string klucz, string oczekiwany)
+            => Assert.Equal(oczekiwany, SprawozdaniaLogic.KodyPozycjiNowe(true, odmiana)[klucz].Single());
+
+        [Theory]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "amortyzacja", "B_I")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "podatki_i_oplaty", "B_IV")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "wynagrodzenia", "B_V")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "pozostale_koszty_rodzajowe", "B_VII")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "wartosc_sprzedanych_towarow", "B_VIII")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyStandardowy, "odsetki_koszty", "H_I")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyMale, "wynagrodzenia", "B_IV")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyMale, "ubezpieczenia_spoleczne", "B_V")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyMale, "pozostale_koszty_rodzajowe", "B_VI")]
+        [InlineData(SprawozdaniaLogic.RzisPorownawczyMale, "odsetki_koszty", "G_I")]
+        public void KodyPozycjiNowe_Rzis(string odmiana, string klucz, string oczekiwany)
+            => Assert.Equal(oczekiwany, SprawozdaniaLogic.KodyPozycjiNowe(false, odmiana)[klucz].Single());
+
+        [Fact]
+        public void KodyPozycjiNowe_RzisMale_NieMaPodatkowIOplatAniTowarow_KalkulacyjnyPusty_NieobslugiwanaNull()
+        {
+            var male = SprawozdaniaLogic.KodyPozycjiNowe(false, SprawozdaniaLogic.RzisPorownawczyMale);
+            Assert.DoesNotContain("podatki_i_oplaty", male.Keys);
+            Assert.DoesNotContain("wartosc_sprzedanych_towarow", male.Keys);
+            Assert.Empty(SprawozdaniaLogic.KodyPozycjiNowe(false, SprawozdaniaLogic.RzisKalkulacyjnyStandardowy));
+            Assert.Null(SprawozdaniaLogic.KodyPozycjiNowe(true, SprawozdaniaLogic.BilansMikro));
+            Assert.Null(SprawozdaniaLogic.KodyPozycjiNowe(false, SprawozdaniaLogic.RzisOpp));
+        }
+
+        [Fact]
+        public void KodyPozycjiNowe_BilansMaWszystkieNoweKlucze_RzisTylkoZNowychKluczy()
+        {
+            foreach (string o in new[] { SprawozdaniaLogic.BilansStandardowy, SprawozdaniaLogic.BilansCitEstonski, SprawozdaniaLogic.BilansMale })
+                Assert.Equal(SprawozdaniaLogic.BilansKluczeNowe.OrderBy(k => k), SprawozdaniaLogic.KodyPozycjiNowe(true, o).Keys.OrderBy(k => k));
+            foreach (string o in new[] { SprawozdaniaLogic.RzisPorownawczyStandardowy, SprawozdaniaLogic.RzisPorownawczyMale })
+                Assert.All(SprawozdaniaLogic.KodyPozycjiNowe(false, o).Keys, k => Assert.Contains(k, SprawozdaniaLogic.RzisKluczeNowe));
+        }
+
+        [Fact]
+        public void WyliczKwoty_Bilans_NowePozycjeJurkop()
+        {
+            var pola = new[] { P(1, "Pasywa_A"), P(2, "Pasywa_A_I"), P(3, "Pasywa_A_II"), P(4, "Aktywa_A_II_1"), P(5, "Aktywa_A_II_2"), P(6, "Pasywa_B_II_3_A") };
+            var kwoty = SprawozdaniaLogic.WyliczKwoty(true, SprawozdaniaLogic.BilansStandardowy, pola, W(
+                (1, "biezacy", 1728318.76m), (1, "poprzedni", 1033968.91m), (2, "biezacy", 50000m), (3, "biezacy", 983968.91m),
+                (4, "biezacy", 270806.93m), (5, "biezacy", 638239.29m), (6, "biezacy", 85393.54m)));
+            Assert.Equal(1728318.76m, kwoty["kapital_wlasny"].Biezacy);
+            Assert.Equal(1033968.91m, kwoty["kapital_wlasny"].Poprzedni);
+            Assert.Equal(983968.91m, kwoty["kapital_zapasowy"].Biezacy);
+            Assert.Equal(638239.29m, kwoty["srodki_trwale_w_budowie"].Biezacy);
+            Assert.Equal(85393.54m, kwoty["kredyty_i_pozyczki_dlugoterminowe"].Biezacy);
+            Assert.Null(kwoty["kredyty_i_pozyczki_krotkoterminowe"].Biezacy);   // brak pola w definicji
+            Assert.Null(kwoty["kapital_z_aktualizacji_wyceny"].Biezacy);
+        }
+
+        [Fact]
+        public void WyliczKwoty_BilansMale_KredytyZKodowMalychJednostek()
+        {
+            var pola = new[] { P(1, "Pasywa_B_II_1"), P(2, "Pasywa_B_III_A"), P(3, "Pasywa_B_II_3_A") };
+            var kwoty = SprawozdaniaLogic.WyliczKwoty(true, SprawozdaniaLogic.BilansMale, pola, W((1, "biezacy", 2829298.87m), (2, "biezacy", 10m), (3, "biezacy", 99m)));
+            Assert.Equal(2829298.87m, kwoty["kredyty_i_pozyczki_dlugoterminowe"].Biezacy);
+            Assert.Equal(10m, kwoty["kredyty_i_pozyczki_krotkoterminowe"].Biezacy);
+        }
+
+        [Fact]
+        public void WyliczKwoty_RzisPorownawczyStandardowy_KosztyRodzajowe()
+        {
+            var pola = new[] { P(1, "B_I"), P(2, "B_II"), P(3, "B_III"), P(4, "B_IV"), P(5, "B_V"), P(6, "B_VI"), P(7, "B_VII"), P(8, "B_VIII"), P(9, "H_I"), P(10, "B") };
+            var kwoty = SprawozdaniaLogic.WyliczKwoty(false, SprawozdaniaLogic.RzisPorownawczyStandardowy, pola, W(
+                (1, "biezacy", 48411m), (2, "biezacy", 915615.07m), (3, "biezacy", 1177798.42m), (4, "biezacy", 1169m), (5, "biezacy", 66160.33m),
+                (6, "biezacy", 12821.46m), (7, "biezacy", 1733.85m), (8, "biezacy", 0m), (9, "poprzedni", 5m), (10, "biezacy", 2223709.13m)));
+            Assert.Equal(48411m, kwoty["amortyzacja"].Biezacy);
+            Assert.Equal(1169m, kwoty["podatki_i_oplaty"].Biezacy);
+            Assert.Equal(66160.33m, kwoty["wynagrodzenia"].Biezacy);
+            Assert.Equal(0m, kwoty["wartosc_sprzedanych_towarow"].Biezacy);
+            Assert.Null(kwoty["odsetki_koszty"].Biezacy);
+            Assert.Equal(5m, kwoty["odsetki_koszty"].Poprzedni);
+            Assert.Equal(2223709.13m, kwoty["koszty_dzialalnosci_operacyjnej"].Biezacy);   // dotychczasowe pozycje bez zmian
+        }
+
+        [Fact]
+        public void WyliczKwoty_RzisMale_KosztyRodzajoweMajaInneKody_BrakPodatkow()
+        {
+            var pola = new[] { P(1, "B_IV"), P(2, "G_I"), P(3, "B_VI") };
+            var kwoty = SprawozdaniaLogic.WyliczKwoty(false, SprawozdaniaLogic.RzisPorownawczyMale, pola, W((1, "biezacy", 7m), (2, "biezacy", 8m), (3, "biezacy", 9m)));
+            Assert.Equal(7m, kwoty["wynagrodzenia"].Biezacy);
+            Assert.Equal(8m, kwoty["odsetki_koszty"].Biezacy);
+            Assert.Equal(9m, kwoty["pozostale_koszty_rodzajowe"].Biezacy);
+            Assert.Null(kwoty["podatki_i_oplaty"].Biezacy);
+        }
+
+        [Fact]
+        public void WyliczKwoty_RzisKalkulacyjny_PozycjeRodzajoweNull()
+        {
+            var pola = new[] { P(1, "B_I"), P(2, "H_I"), P(3, "A") };
+            var kwoty = SprawozdaniaLogic.WyliczKwoty(false, SprawozdaniaLogic.RzisKalkulacyjnyStandardowy, pola, W((1, "biezacy", 7m), (2, "biezacy", 8m), (3, "biezacy", 9m)));
+            Assert.Equal(9m, kwoty["przychody_netto_sprzedazy"].Biezacy);
+            Assert.All(SprawozdaniaLogic.RzisKluczeNowe, k => Assert.Null(kwoty[k].Biezacy));
+        }
+
+        [Fact]
+        public void WszystkieKody_ZawieraStareINowe_NieobslugiwanaPusta()
+        {
+            var kody = SprawozdaniaLogic.WszystkieKody(true, SprawozdaniaLogic.BilansMale);
+            Assert.Contains("Aktywa_B_III_A_1", kody);
+            Assert.Contains("Pasywa_B_III_A", kody);
+            Assert.Empty(SprawozdaniaLogic.WszystkieKody(true, SprawozdaniaLogic.BilansMikro));
+        }
+
+        // ---- konta 010/011, 070/071 ----
+
+        private static SprawozdaniaLogic.ZapisKonta Z(int typ, decimal wn, decimal ma, bool t13 = false, bool wOkresie = true)
+            => new() { Typ = typ, Wn = wn, Ma = ma, TrzynastyMiesiac = t13, WOkresie = wOkresie };
+
+        [Fact]
+        public void LiczKonto_SaldoZBoObrotyBezBoIMiesiaca13()
+        {
+            var w = SprawozdaniaLogic.LiczKonto(new[]
+            {
+                Z(3, 137500m, 0m),                 // BO
+                Z(1, 180101.26m, 0m),              // dekrety: zwiększenie
+                Z(2, 0m, 50m),                     // PK: zmniejszenie
+                Z(1, 999m, 999m, t13: true),       // miesiąc 13 - tylko w saldzie (netto 0)
+                Z(4, 10m, 0m),                     // korekta BO - tylko w saldzie
+            });
+            Assert.True(w.SaZapisy);
+            Assert.Equal(180101.26m, w.ObrotyWn);
+            Assert.Equal(50m, w.ObrotyMa);
+            Assert.Equal(137500m + 180101.26m - 50m + 10m, w.Saldo);
+        }
+
+        [Fact]
+        public void LiczKonto_ZapisPrzedPoczatkiemOkresuLiczySieDoSaldaNieDoObrotow()
+        {
+            var w = SprawozdaniaLogic.LiczKonto(new[] { Z(1, 100m, 0m, wOkresie: false), Z(1, 5m, 0m) });
+            Assert.Equal(5m, w.ObrotyWn);
+            Assert.Equal(105m, w.Saldo);
+        }
+
+        [Fact]
+        public void LiczKonto_BrakZapisow_SaZapisyFalse()
+        {
+            var w = SprawozdaniaLogic.LiczKonto(Array.Empty<SprawozdaniaLogic.ZapisKonta>());
+            Assert.False(w.SaZapisy);
+            Assert.Equal(0m, w.Saldo);
+        }
+
+        [Fact]
+        public void Konta_ObslugujaObaPlanyKont()
+        {
+            Assert.Equal(new[] { "010", "011" }, SprawozdaniaLogic.KontaSrodkowTrwalych);
+            Assert.Equal(new[] { "070", "071" }, SprawozdaniaLogic.KontaUmorzenia);
+        }
+
+        // ---- zatrudnienie średnioroczne ----
+
+        private static SprawozdaniaLogic.UmowaPracy U(int id, int prac, string od, string @do = null, int? glowna = null, bool rozw = false, string dataRozw = null) => new()
+        {
+            Id = id, UmowaGlownaId = glowna, PierwszyDzien = DateTime.Parse(od),
+            OstatniDzien = @do == null ? null : DateTime.Parse(@do), Rozwiazana = rozw, DataRozwiazania = dataRozw == null ? null : DateTime.Parse(dataRozw),
+        };
+
+        private static SprawozdaniaLogic.EtatUmowy E(int umowa, string od, decimal licznik, decimal mianownik = 1m, int lp = 1) => new()
+        {
+            UmowaId = umowa, DataOd = DateTime.Parse(od), Lp = lp, Licznik = licznik, Mianownik = mianownik,
+        };
+
+        [Fact]
+        public void Zatrudnienie_BrakUmow_Null()
+        {
+            Assert.Null(SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, Array.Empty<SprawozdaniaLogic.UmowaPracy>(), Array.Empty<SprawozdaniaLogic.EtatUmowy>()));
+            Assert.Null(SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, null, null));
+        }
+
+        [Fact]
+        public void Zatrudnienie_PelnyRokJedenEtat_Rowne1()
+        {
+            var r = SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, new[] { U(1, 1, "2024-01-01") }, new[] { E(1, "2024-01-01", 1m) });
+            Assert.Equal(1m, r);
+        }
+
+        [Fact]
+        public void Zatrudnienie_PolEtatuPolRoku_LiczoneDniami()
+        {
+            // 1/2 etatu od 1 lipca: 0,5 * 184 / 365 = 0,252 -> 0,25
+            var r = SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, new[] { U(1, 1, "2025-07-01") }, new[] { E(1, "2025-07-01", 1m, 2m) });
+            Assert.Equal(0.25m, r);
+        }
+
+        [Fact]
+        public void Zatrudnienie_Aneks_NajnowszaUmowaCiaguIEtatZKalendarza()
+        {
+            // umowa główna 1 (cały etat) i aneks 2 od 1 lipca (pół etatu): (181 + 184 * 0,5) / 365
+            var umowy = new[] { U(1, 1, "2025-01-01"), U(2, 1, "2025-07-01", glowna: 1) };
+            var etaty = new[] { E(1, "2025-01-01", 1m), E(2, "2025-07-01", 1m, 2m) };
+            Assert.Equal(Math.Round((181m + 92m) / 365m, 2, MidpointRounding.AwayFromZero), SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, umowy, etaty));
+        }
+
+        [Fact]
+        public void Zatrudnienie_UmowaRozwiazana_KonczyPrzyDacieRozwiazania()
+        {
+            var umowy = new[] { U(1, 1, "2024-01-01", "2025-12-31", rozw: true, dataRozw: "2025-03-31") };
+            // do 31 marca (90 dni) pełny etat
+            Assert.Equal(Math.Round(90m / 365m, 2, MidpointRounding.AwayFromZero), SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, umowy, new[] { E(1, "2024-01-01", 1m) }));
+        }
+
+        [Fact]
+        public void Zatrudnienie_DwieOsoby_SumaEtatow_RokPrzestepny()
+        {
+            var umowy = new[] { U(1, 1, "2024-01-01"), U(2, 2, "2024-01-01") };
+            var etaty = new[] { E(1, "2024-01-01", 1m), E(2, "2024-01-01", 3m, 4m) };
+            Assert.Equal(1.75m, SprawozdaniaLogic.ZatrudnienieSrednioroczne(2024, umowy, etaty));
+        }
+
+        [Fact]
+        public void Zatrudnienie_BrakWierszaEtatu_LiczyZero()
+        {
+            Assert.Equal(0m, SprawozdaniaLogic.ZatrudnienieSrednioroczne(2025, new[] { U(1, 1, "2024-01-01") }, Array.Empty<SprawozdaniaLogic.EtatUmowy>()));
+        }
     }
 }
