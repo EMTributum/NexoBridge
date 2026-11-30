@@ -102,6 +102,16 @@ namespace NexoBridge
                 return;
             }
 
+            // Tryb procesu potomnego zbiorczego naliczania składek ZUS właścicieli JEDNEJ firmy - patrz
+            // KadryRozliczeniaWlService i RunKadryRozliczeniaWlWorker. Ten sam powód wczesnej, samotnej gałęzi w Main.
+            if (args.Length > 0 && string.Equals(args[0], "--rozliczenia-wl-client-worker", StringComparison.Ordinal))
+            {
+                LoadEnvironment();
+                RegisterNexoRuntimeResolvers();
+                Environment.Exit(RunKadryRozliczeniaWlWorker());
+                return;
+            }
+
             // Tryb procesu potomnego naliczania list płac i rachunków JEDNEJ firmy - patrz
             // KadryListyPlacService i RunKadryListyPlacWorker. Ten sam powód wczesnej, samotnej gałęzi w Main.
             if (args.Length > 0 && string.Equals(args[0], "--listy-plac-client-worker", StringComparison.Ordinal))
@@ -299,6 +309,8 @@ namespace NexoBridge
                 builder.Services.AddSingleton<KadryEzlaService>();
                 builder.Services.AddSingleton<KadryListyPlacJobQueue>();
                 builder.Services.AddSingleton<KadryListyPlacResultStore>();
+                builder.Services.AddSingleton<KadryRozliczeniaWlJobQueue>();
+                builder.Services.AddSingleton<KadryRozliczeniaWlResultStore>();
                 builder.Services.AddHttpClient<NexoBridgeErrorReporter>();
                 builder.Services.AddHttpClient<RcpSourceClient>();
                 builder.Services.AddHostedService<NexoBackgroundWorker>();
@@ -316,6 +328,7 @@ namespace NexoBridge
                 builder.Services.AddHostedService<BackfillEnumerateBackgroundWorker>();
                 builder.Services.AddHostedService<BackfillWriteCommentsBackgroundWorker>();
                 builder.Services.AddHostedService<KadryListyPlacBackgroundWorker>();
+                builder.Services.AddHostedService<KadryRozliczeniaWlBackgroundWorker>();
 
                 var app = builder.Build();
 
@@ -366,6 +379,7 @@ namespace NexoBridge
                 app.MapSprawozdaniaEndpoints();
                 app.MapKadryEzlaEndpoints();
                 app.MapKadryListyPlacEndpoints();
+                app.MapKadryRozliczeniaWlEndpoints();
 
                 Log.Information("NexoBridge nasłuchuje na porcie 5000...");
                 app.Run("http://0.0.0.0:5000");
@@ -720,6 +734,64 @@ namespace NexoBridge
             }
 
             return KadryListyPlacLogic.BuildResult(outcome, idsBefore, after, collector, warnings);
+        }
+
+        /// <summary>Proces potomny zbiorczego naliczania składek ZUS właścicieli jednej firmy (ZAPIS w bazie klienta): sesja Rachmistrza
+        /// i KadryRozliczeniaWlExtractor. Wynik (KadryRozliczeniaWlResult) wraca jako JSON między znacznikami na stdout.</summary>
+        private static int RunKadryRozliczeniaWlWorker()
+        {
+            try
+            {
+                string inputJson = Console.In.ReadToEnd();
+                var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                KadryRozliczeniaWlWorkerRequest request = JsonSerializer.Deserialize<KadryRozliczeniaWlWorkerRequest>(inputJson, jsonOptions);
+
+                KadryRozliczeniaWlResult result = RunKadryRozliczeniaWl(request);
+
+                string outputJson = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                Console.Out.Write(PayrollWorkerResultStartMarker);
+                Console.Out.Write(outputJson);
+                Console.Out.Write(PayrollWorkerResultEndMarker);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[rozliczenia-wl-client-worker] Krytyczny błąd: {ex}");
+                return 1;
+            }
+        }
+
+        private static KadryRozliczeniaWlResult RunKadryRozliczeniaWl(KadryRozliczeniaWlWorkerRequest request)
+        {
+            var warnings = new List<string>();
+            KadryRozliczeniaWlOutcome outcome;
+
+            var silnik = new SferaEngine();
+            try
+            {
+                try
+                {
+                    // Rachmistrz, nie Gratyfikant - rozliczenia właścicielskie (ZUS właściciela) to moduł Rachmistrza.
+                    silnik.Uruchom(request.Username, request.Password, request.DatabaseName, ProductId.Rachmistrz);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[rozliczenia-wl-client-worker] Logowanie do Sfery: {ex}");
+                    return KadryRozliczeniaWlLogic.BuildResult(new KadryRozliczeniaWlOutcome
+                    {
+                        ErrorCode = KadryRozliczeniaWlErrorCode.LoginFailed,
+                        ErrorMessage = $"Nie udało się zalogować do Sfery nexo (Rachmistrz): {KadryRozliczeniaWlLogic.Truncate(ex.GetBaseException().Message, 300)}",
+                    }, warnings);
+                }
+
+                outcome = KadryRozliczeniaWlExtractor.Run(silnik.Sfera, request.PeriodYear, request.PeriodMonth, DateTime.Today, warnings);
+            }
+            finally
+            {
+                ZwolnijSesjeProcesuPotomnego(silnik, "rozliczenia-wl-client-worker");
+            }
+
+            return KadryRozliczeniaWlLogic.BuildResult(outcome, warnings);
         }
 
         /// <summary>Dispose sesji Sfery w procesie potomnym POZA blokiem liczenia - wyjątek z Dispose
