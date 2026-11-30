@@ -333,7 +333,7 @@ namespace NexoBridge
                     }
 
                     string providedKey = context.Request.Headers["X-Nexo-Bridge-Api-Key"].FirstOrDefault();
-                    if (!string.Equals(providedKey, bridgeApiKey, StringComparison.Ordinal))
+                    if (!ApiKeyComparer.AreEqual(providedKey, bridgeApiKey))
                     {
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                         await context.Response.WriteAsync("Brak lub nieprawidłowy klucz API (X-Nexo-Bridge-Api-Key).");

@@ -275,6 +275,43 @@ namespace NexoBridge.Tests
         }
 
         [Fact]
+        public void ResultStore_DropsResultsAfterSixHours()
+        {
+            DateTimeOffset now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+            var store = new KadryListyPlacResultStore(() => now);
+            store.Store(new KadryListyPlacResult { JobId = "stary", Status = KadryListyPlacStatus.Created });
+
+            now = now.AddHours(5).AddMinutes(59);
+            Assert.True(store.TryGet("stary", out _));
+
+            now = now.AddMinutes(2);
+            Assert.False(store.TryGet("stary", out _));
+        }
+
+        [Fact]
+        public void ResultStore_StoringNewResultPurgesExpiredOnes()
+        {
+            DateTimeOffset now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+            var store = new KadryListyPlacResultStore(() => now);
+            store.Store(new KadryListyPlacResult { JobId = "a", Status = KadryListyPlacStatus.Created });
+            now = now.AddHours(7);
+            store.Store(new KadryListyPlacResult { JobId = "b", Status = KadryListyPlacStatus.Created });
+
+            Assert.False(store.TryGet("a", out _));
+            Assert.True(store.TryGet("b", out _));
+        }
+
+        [Theory]
+        [InlineData("tajny-klucz", "tajny-klucz", true)]
+        [InlineData("tajny-klucz", "tajny-kluc2", false)]
+        [InlineData("tajny", "tajny-klucz", false)]
+        [InlineData("", "tajny-klucz", false)]
+        [InlineData(null, "tajny-klucz", false)]
+        [InlineData("zażółć-klucz", "zażółć-klucz", true)]
+        public void ApiKeyComparer_MatchesOrdinalEquality(string provided, string expected, bool equal)
+            => Assert.Equal(equal, NexoBridge.Infrastructure.ApiKeyComparer.AreEqual(provided, expected));
+
+        [Fact]
         public void ExtractBetweenMarkers_ReturnsPayloadOrNull()
         {
             Assert.Equal("{\"a\":1}", KadryListyPlacService.ExtractBetweenMarkers("szum<<{\"a\":1}>>ogon", "<<", ">>"));

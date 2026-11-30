@@ -49,7 +49,7 @@ namespace NexoBridge.API
                 }
 
                 job.DatabaseName = job.DatabaseName.Trim();
-                job.JobId = Guid.NewGuid().ToString("N").Substring(0, 8);
+                job.JobId = Guid.NewGuid().ToString("N"); // pełny GUID - identyfikator trafia do adresu odpytywania wyniku
 
                 if (!resultStore.TryMarkPending(job.JobId, job.DatabaseName, job.PeriodYear, job.PeriodMonth))
                 {
