@@ -203,13 +203,15 @@ namespace NexoBridge.Tests
         // ---- kontynuacja działalności ----
 
         [Theory]
-        [InlineData(true, null, false)]
-        [InlineData(false, null, true)]
+        [InlineData(true, null, true)]
+        [InlineData(true, "Likwidacja spółki", true)]
+        [InlineData(false, null, false)]
+        [InlineData(false, "Opis przy zerowym znaczniku", false)]
         [InlineData(null, "Wniosek o upadłość", true)]
         [InlineData(null, "  ", null)]
         [InlineData(null, null, null)]
-        public void KontynuacjaZagrozona(bool? brakOkolicznosci, string opis, bool? oczekiwane)
-            => Assert.Equal(oczekiwane, SprawozdaniaLogic.KontynuacjaZagrozona(brakOkolicznosci, opis));
+        public void KontynuacjaZagrozona(bool? znacznikZagrozenia, string opis, bool? oczekiwane)
+            => Assert.Equal(oczekiwane, SprawozdaniaLogic.KontynuacjaZagrozona(znacznikZagrozenia, opis));
 
         // ---- nowe pozycje (etap 2a) ----
 

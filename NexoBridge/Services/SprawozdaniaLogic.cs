@@ -352,13 +352,15 @@ namespace NexoBridge.Services
         // ---- kontynuacja działalności ----
 
         /// <summary>
-        /// Wprowadzenie e-sprawozdania ma dwa znaczniki: "sporządzono przy założeniu kontynuacji" i "nie istnieją okoliczności
-        /// wskazujące na zagrożenie kontynuowania" (drugi, <paramref name="brakOkolicznosci"/>). Zagrożona = NIE (brak okoliczności)
-        /// albo wypełniony opis okoliczności; brak obu danych = null.
+        /// Wprowadzenie e-sprawozdania ma dwa znaczniki: "sporządzono przy założeniu kontynuacji" i drugi
+        /// (<c>ZalozenieKontynuacji2</c>, <paramref name="znacznikZagrozenia"/>) = "istnieją okoliczności wskazujące na zagrożenie
+        /// kontynuowania". Potwierdzone na 205 bazach produkcyjnych: prawie wszędzie 0 bez opisu, a 3 wprowadzenia z 1 mają wypełniony
+        /// opis okoliczności (m.in. spółka w likwidacji). Zagrożona = wartość znacznika; gdy znacznika brak - true przy wypełnionym
+        /// opisie, inaczej null.
         /// </summary>
-        public static bool? KontynuacjaZagrozona(bool? brakOkolicznosci, string opisZagrozenia)
+        public static bool? KontynuacjaZagrozona(bool? znacznikZagrozenia, string opisZagrozenia)
         {
-            if (brakOkolicznosci != null) return !brakOkolicznosci.Value;
+            if (znacznikZagrozenia != null) return znacznikZagrozenia.Value;
             return string.IsNullOrWhiteSpace(opisZagrozenia) ? null : true;
         }
 
