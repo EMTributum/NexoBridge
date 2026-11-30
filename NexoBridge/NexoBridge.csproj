@@ -82,6 +82,15 @@
       SkipUnchangedFiles="true"
       Condition="'@(NexoRuntimePublishFile)' != ''" />
   </Target>
+  <!-- Silnik naliczania wynagrodzen (Tablica kadr: listy plac) szuka Schemas\Sledz.xsd OBOK exe. Bez niego kazda wyplata konczy sie
+       bledem, a Zakoncz() po cichu usuwa puste listy. Reszta Schemas jest w NexoDLLs\Schemas (kopiowane wyzej). -->
+  <Target Name="CopySledzSchemaToOutput" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd" DestinationFolder="$(TargetDir)Schemas" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd')" />
+    <Warning Text="Brak NexoDLLs\Schemas\Sledz.xsd - naliczanie list plac nie zadziala." Condition="!Exists('$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd')" />
+  </Target>
+  <Target Name="CopySledzSchemaToPublish" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd" DestinationFolder="$(PublishDir)Schemas" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd')" />
+  </Target>
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     <PropertyGroup>
       <NexoPackageBuilderPath>$(nexoSdkNarzedziaPath)PackageAndInstallerBuilder.exe</NexoPackageBuilderPath>

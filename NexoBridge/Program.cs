@@ -102,6 +102,16 @@ namespace NexoBridge
                 return;
             }
 
+            // Tryb procesu potomnego naliczania list płac i rachunków JEDNEJ firmy - patrz
+            // KadryListyPlacService i RunKadryListyPlacWorker. Ten sam powód wczesnej, samotnej gałęzi w Main.
+            if (args.Length > 0 && string.Equals(args[0], "--listy-plac-client-worker", StringComparison.Ordinal))
+            {
+                LoadEnvironment();
+                RegisterNexoRuntimeResolvers();
+                Environment.Exit(RunKadryListyPlacWorker());
+                return;
+            }
+
             // Tryb procesu potomnego dla POJEDYNCZEGO klienta w podglądzie podatków - patrz
             // TaxPreviewService.PoliczDlaKlientaWProcesie. Ten sam powód wczesnej, samotnej gałęzi w Main.
             if (args.Length > 0 && string.Equals(args[0], "--tax-preview-client-worker", StringComparison.Ordinal))
@@ -287,6 +297,8 @@ namespace NexoBridge
                 builder.Services.AddSingleton<KadryPotraceniaSqlService>();
                 builder.Services.AddSingleton<SprawozdaniaSqlService>();
                 builder.Services.AddSingleton<KadryEzlaService>();
+                builder.Services.AddSingleton<KadryListyPlacJobQueue>();
+                builder.Services.AddSingleton<KadryListyPlacResultStore>();
                 builder.Services.AddHttpClient<NexoBridgeErrorReporter>();
                 builder.Services.AddHttpClient<RcpSourceClient>();
                 builder.Services.AddHostedService<NexoBackgroundWorker>();
@@ -303,6 +315,7 @@ namespace NexoBridge
                 builder.Services.AddHostedService<DuplicateScanBackgroundWorker>();
                 builder.Services.AddHostedService<BackfillEnumerateBackgroundWorker>();
                 builder.Services.AddHostedService<BackfillWriteCommentsBackgroundWorker>();
+                builder.Services.AddHostedService<KadryListyPlacBackgroundWorker>();
 
                 var app = builder.Build();
 
@@ -352,6 +365,7 @@ namespace NexoBridge
                 app.MapKadryPotraceniaEndpoints();
                 app.MapSprawozdaniaEndpoints();
                 app.MapKadryEzlaEndpoints();
+                app.MapKadryListyPlacEndpoints();
 
                 Log.Information("NexoBridge nasłuchuje na porcie 5000...");
                 app.Run("http://0.0.0.0:5000");
@@ -603,6 +617,109 @@ namespace NexoBridge
                 Console.Error.WriteLine($"[tax-preview-client-worker] Krytyczny błąd: {ex}");
                 return 1;
             }
+        }
+
+        /// <summary>Proces potomny naliczania list płac i rachunków jednej firmy (ZAPIS w bazie klienta): sesja Gratyfikanta,
+        /// IMenadzerNaliczaniaWynagrodzen (KadryListyPlacExtractor), a stan list za miesiąc czytany SQL-em przed i po.
+        /// Przed zapisem sprawdza plik Schemas\Sledz.xsd i czyta stan bazy - gdy się nie da, nic nie jest naliczane.
+        /// Wynik (KadryListyPlacResult) wraca jako JSON między znacznikami na stdout.</summary>
+        private static int RunKadryListyPlacWorker()
+        {
+            try
+            {
+                string inputJson = Console.In.ReadToEnd();
+                var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                KadryListyPlacWorkerRequest request = JsonSerializer.Deserialize<KadryListyPlacWorkerRequest>(inputJson, jsonOptions);
+
+                KadryListyPlacResult result = RunKadryListyPlac(request);
+
+                string outputJson = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                Console.Out.Write(PayrollWorkerResultStartMarker);
+                Console.Out.Write(outputJson);
+                Console.Out.Write(PayrollWorkerResultEndMarker);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[listy-plac-client-worker] Krytyczny błąd: {ex}");
+                return 1;
+            }
+        }
+
+        private static KadryListyPlacResult RunKadryListyPlac(KadryListyPlacWorkerRequest request)
+        {
+            var collector = new KadryListyPlacCollector();
+            var warnings = new List<string>();
+            var outcome = new KadryListyPlacOutcome();
+
+            KadryListyPlacResult Early(string code, string message) => new KadryListyPlacResult
+            {
+                Status = KadryListyPlacStatus.Failed,
+                ErrorCode = code,
+                Message = message,
+            };
+
+            // 1) Plik Sledz.xsd obok exe i w katalogu nexo - bez niego silnik kończy każdą wypłatę błędem, a Zakoncz() kasuje puste listy.
+            var missing = KadryListyPlacLogic.MissingSchemaFiles(new[]
+            {
+                AppContext.BaseDirectory,
+                Environment.GetEnvironmentVariable("NEXO_BIN_PATH"),
+            });
+            if (missing.Count > 0)
+            {
+                return Early(KadryListyPlacErrorCode.MissingSchema, KadryListyPlacLogic.MissingSchemaMessage(missing));
+            }
+
+            // 2) Stan list PRZED naliczaniem (SELECT) - bez niego nie wiemy, co powstało w tym przebiegu, więc nie zapisujemy.
+            List<KadryListyPlacList> before;
+            try
+            {
+                before = KadryListyPlacSql.ReadLists(request.DatabaseName, request.PeriodYear, request.PeriodMonth);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[listy-plac-client-worker] Odczyt stanu list przed naliczaniem: {ex}");
+                return Early(KadryListyPlacErrorCode.ReadFailed,
+                    $"Nie udało się odczytać list płac z bazy przed naliczaniem (nic nie zostało naliczone): {ex.GetBaseException().Message}");
+            }
+
+            var idsBefore = new HashSet<int>(before.Select(l => l.Id));
+
+            // 3) Sesja Gratyfikanta i naliczanie.
+            var silnik = new SferaEngine();
+            try
+            {
+                try
+                {
+                    silnik.Uruchom(request.Username, request.Password, request.DatabaseName, ProductId.Gratyfikant);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[listy-plac-client-worker] Logowanie do Sfery: {ex}");
+                    return Early(KadryListyPlacErrorCode.LoginFailed,
+                        $"Nie udało się zalogować do Sfery nexo (Gratyfikant): {KadryListyPlacLogic.Truncate(ex.GetBaseException().Message, 300)}");
+                }
+
+                outcome = KadryListyPlacExtractor.Run(silnik.Sfera, request.PeriodYear, request.PeriodMonth, collector, warnings);
+            }
+            finally
+            {
+                ZwolnijSesjeProcesuPotomnego(silnik, "listy-plac-client-worker");
+            }
+
+            // 4) Stan list PO naliczaniu (po Zakoncz - dane są już zapisane).
+            List<KadryListyPlacList> after = null;
+            try
+            {
+                after = KadryListyPlacSql.ReadLists(request.DatabaseName, request.PeriodYear, request.PeriodMonth);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[listy-plac-client-worker] Odczyt stanu list po naliczaniu: {ex}");
+                warnings.Add("Nie udało się odczytać list z bazy po naliczaniu - sprawdź je w Gratyfikancie.");
+            }
+
+            return KadryListyPlacLogic.BuildResult(outcome, idsBefore, after, collector, warnings);
         }
 
         /// <summary>Dispose sesji Sfery w procesie potomnym POZA blokiem liczenia - wyjątek z Dispose
