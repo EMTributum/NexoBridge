@@ -161,6 +161,14 @@ namespace NexoBridge
                 return;
             }
 
+            if (args.Length > 0 && string.Equals(args[0], "--backfill-write-ksef-worker", StringComparison.Ordinal))
+            {
+                LoadEnvironment();
+                RegisterNexoRuntimeResolvers();
+                Environment.Exit(RunBackfillWriteKsefWorker());
+                return;
+            }
+
             // Ręczny test kontekstu okresu obrachunkowego (patrz KontekstOkresuDiagnostyka) - niczego nie
             // zapisuje w bazie. Ta sama zasada wczesnej gałęzi co przy trybach procesów potomnych powyżej.
             if (args.Length > 0 && string.Equals(args[0], "--diag-kontekst-okresu", StringComparison.Ordinal))
@@ -312,6 +320,8 @@ namespace NexoBridge
                 builder.Services.AddSingleton<BackfillEnumerateResultStore>();
                 builder.Services.AddSingleton<BackfillWriteCommentsJobQueue>();
                 builder.Services.AddSingleton<BackfillWriteCommentsResultStore>();
+                builder.Services.AddSingleton<BackfillWriteKsefJobQueue>();
+                builder.Services.AddSingleton<BackfillWriteKsefResultStore>();
                 builder.Services.AddSingleton<OfficeReportsSqlService>();
                 builder.Services.AddSingleton<KadryPodstawyZusSqlService>();
                 builder.Services.AddSingleton<KadryPotraceniaSqlService>();
@@ -339,6 +349,7 @@ namespace NexoBridge
                 builder.Services.AddHostedService<DuplicateScanBackgroundWorker>();
                 builder.Services.AddHostedService<BackfillEnumerateBackgroundWorker>();
                 builder.Services.AddHostedService<BackfillWriteCommentsBackgroundWorker>();
+                builder.Services.AddHostedService<BackfillWriteKsefBackgroundWorker>();
                 builder.Services.AddHostedService<KadryListyPlacBackgroundWorker>();
                 builder.Services.AddHostedService<KadryRozliczeniaWlBackgroundWorker>();
                 builder.Services.AddHostedService<KadryDeklaracjeBackgroundWorker>();
@@ -942,7 +953,7 @@ namespace NexoBridge
                             Product = request.Product
                         };
 
-                        response.Rows = service.EnumerateOneClient(silnik.Sfera, client, produkt, request.Year, request.IncludeLinked, out int skippedAlreadyLinked);
+                        response.Rows = service.EnumerateOneClient(silnik.Sfera, client, produkt, request.Year, request.IncludeLinked, out int skippedAlreadyLinked, request.IncludeKsef);
                         response.SkippedAlreadyLinked = skippedAlreadyLinked;
                     }
                 }
@@ -1029,6 +1040,67 @@ namespace NexoBridge
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"[backfill-write-comments-worker] Krytyczny błąd: {ex}");
+                return 1;
+            }
+        }
+
+        /// <summary>Analogiczne do RunBackfillWriteCommentsWorker, ale wpisuje numery KSeF na zapisach księgowych JEDNEJ bazy.</summary>
+        private static int RunBackfillWriteKsefWorker()
+        {
+            var response = new BackfillWriteKsefClientWorkerResponse { Status = "SUCCESS" };
+
+            try
+            {
+                string inputJson = Console.In.ReadToEnd();
+                var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                BackfillWriteKsefClientWorkerRequest request = JsonSerializer.Deserialize<BackfillWriteKsefClientWorkerRequest>(inputJson, jsonOptions);
+                var loggerFactory = ChildProcessLogging.Utworz("backfill-write-ksef", ReadMinimumLogLevel());
+                var workerLogger = loggerFactory.CreateLogger("BackfillWriteKsefWorker");
+                var rowJsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+                try
+                {
+                    using (var silnik = new SferaEngine())
+                    {
+                        silnik.Uruchom(request.Username, request.Password, request.DatabaseName, BackfillService.ResolveProduct(request.Product));
+
+                        var service = new BackfillService(loggerFactory);
+                        // Wynik każdego wiersza od razu na stdout - po zabiciu procesu (limit czasu) rodzic wie, co już zapisano.
+                        BackfillService.WriteKsefResult result = service.WriteKsefForDatabase(silnik.Sfera, request.Rows, rowResult =>
+                        {
+                            Console.Out.Write(BackfillWorkerRowMarker + JsonSerializer.Serialize(rowResult, rowJsonOptions) + "\n");
+                            Console.Out.Flush();
+                        });
+
+                        response.Written = result.Written;
+                        response.AlreadyPresent = result.AlreadyPresent;
+                        response.Conflicts = result.Conflicts;
+                        response.Failed = result.Failed;
+                        response.Verified = result.Verified;
+                        response.Unverified = result.Unverified;
+                        response.Problems = result.Problems;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    response.Status = "FAILED";
+                    response.Error = ex.GetBaseException().Message;
+                    workerLogger.LogError(ex, "[BACKFILL KSEF] {Database}: zapis nieudany.", request.DatabaseName);
+                }
+                finally
+                {
+                    Log.CloseAndFlush();
+                }
+
+                string outputJson = JsonSerializer.Serialize(response, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                Console.Out.Write(BackfillWorkerResultStartMarker);
+                Console.Out.Write(outputJson);
+                Console.Out.Write(BackfillWorkerResultEndMarker);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[backfill-write-ksef-worker] Krytyczny błąd: {ex}");
                 return 1;
             }
         }

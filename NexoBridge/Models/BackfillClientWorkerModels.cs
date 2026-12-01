@@ -19,6 +19,7 @@ namespace NexoBridge.Models
         public string DatabaseName { get; set; }
         public int Year { get; set; }
         public bool IncludeLinked { get; set; }
+        public bool IncludeKsef { get; set; }
         public string Product { get; set; }
     }
 
@@ -62,6 +63,39 @@ namespace NexoBridge.Models
         public int Index { get; set; }
         public string Status { get; set; } // written / replaced / alreadyLinked / failed
         public int? CommentId { get; set; }
+        public string Error { get; set; }
+    }
+
+    /// <summary>Kontrakt dla "--backfill-write-ksef-worker" - wpisuje numery KSeF dla WSZYSTKICH wierszy jednej bazy.</summary>
+    public class BackfillWriteKsefClientWorkerRequest
+    {
+        public string Username { get; set; }
+        public string Password { get; set; }
+        public string DatabaseName { get; set; }
+        public string Product { get; set; }
+        public List<BackfillKsefRow> Rows { get; set; } = new List<BackfillKsefRow>();
+    }
+
+    public class BackfillWriteKsefClientWorkerResponse
+    {
+        public string Status { get; set; } // SUCCESS / FAILED
+        public string Error { get; set; }
+        public int Written { get; set; }
+        public int AlreadyPresent { get; set; }
+        public int Conflicts { get; set; }
+        public int Failed { get; set; }
+        public int Verified { get; set; }
+        public int Unverified { get; set; }
+        public List<BackfillKsefProblem> Problems { get; set; } = new List<BackfillKsefProblem>();
+    }
+
+    /// <summary>Wynik jednego wiersza wypisywany na stdout zaraz po jego przetworzeniu (linia z BackfillWorkerRowMarker).</summary>
+    public class BackfillWriteKsefRowResult
+    {
+        public int Index { get; set; }
+        public string Status { get; set; } // written / alreadyPresent / conflict / failed
+        public bool Verified { get; set; }
+        public string CurrentKsef { get; set; }
         public string Error { get; set; }
     }
 }

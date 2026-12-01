@@ -69,6 +69,33 @@ namespace NexoBridge.Services
             }
         }
 
+        /// <summary>Pojedynczy zapis po Id NOWYM zapytaniem (odczyt kontrolny wprost z bazy). Null, gdy go nie ma
+        /// albo Dane.Wszystkie(String[]) nie dało oczekiwanego IQueryable.</summary>
+        public static object ZapisPoId(object manager, string entityType, int id)
+        {
+            if (manager == null || !SferaReflectionHelpers.TryReadPropertyPath(manager, "Dane", out object dane) || dane == null)
+            {
+                return null;
+            }
+
+            object zapytanie = dane.GetType().GetMethod("Wszystkie", new[] { typeof(string[]) })
+                ?.Invoke(dane, new object[] { Array.Empty<string>() });
+
+            switch ((entityType ?? string.Empty).ToUpperInvariant())
+            {
+                case "KPIR":
+                    return (zapytanie as IQueryable<ZapisWKPiR>)?.Where(z => z.Id == id).ToList().FirstOrDefault();
+                case "EP":
+                    return (zapytanie as IQueryable<ZapisWEP>)?.Where(z => z.Id == id).ToList().FirstOrDefault();
+                case "VAT":
+                    return (zapytanie as IQueryable<ZapisWEwidencjiVAT>)?.Where(z => z.Id == id).ToList().FirstOrDefault();
+                case "DK":
+                    return (zapytanie as IQueryable<DokumentKsiegowy>)?.Where(d => d.Id == id).ToList().FirstOrDefault();
+                default:
+                    return null;
+            }
+        }
+
         /// <summary>Awaryjnie cała tabela (rok rozstrzyga ResolveYear w BuildRow).</summary>
         public static IEnumerable<object> Wszystkie(object manager)
         {

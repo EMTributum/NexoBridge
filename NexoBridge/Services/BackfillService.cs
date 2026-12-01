@@ -35,7 +35,7 @@ namespace NexoBridge.Services
     ///     reużywa AttachmentService.NapiszKomentarzDlaCelu - tę samą, potwierdzoną na żywo ścieżkę
     ///     zapisu, którą na bieżąco stosuje produkcyjny import.
     /// </summary>
-    public class BackfillService
+    public partial class BackfillService
     {
         private const int EnumerateClientTimeoutMinutes = 8;
         // Limit procesu zapisującego komentarze rośnie z liczbą wierszy bazy: stałe 5 minut przy kilku tysiącach
@@ -56,6 +56,8 @@ namespace NexoBridge.Services
         // w Sferze nie istnieje. Dekret i jego zapis VAT to ta sama faktura, więc w Rewizorze linkujemy tylko dekret.
         private static readonly string[] RachmistrzManagerInterfaces = { "IZapisyWKPiR", "IZapisyWEwidencjiVAT", "IZapisyWEP" };
         private static readonly string[] RewizorManagerInterfaces = { "IDokumentyKsiegowe" };
+        // Numer KSeF siedzi na dekrecie ORAZ na jego zapisie VAT - w Rewizorze obejmujemy oba (w linkach tylko dekret).
+        private static readonly string[] RewizorKsefManagerInterfaces = { "IDokumentyKsiegowe", "IZapisyWEwidencjiVAT" };
 
         // Logowanie do bazy Rewizora produktem Rachmistrz (i odwrotnie) kończy się tym wyjątkiem już przy Uruchom()
         // (sprawdzone w NexoBridgeKonsola na Nexo_EMTRIBUTUM) - wtedy ponawiamy z drugim produktem.
@@ -133,7 +135,7 @@ namespace NexoBridge.Services
 
         public async Task<BackfillEnumerateReport> EnumerateAsync(BackfillEnumerateJob job, Action<int, string> raportujPostep, CancellationToken cancellationToken)
         {
-            var report = new BackfillEnumerateReport { JobId = job.JobId, LinkedIncluded = job.IncludeLinked };
+            var report = new BackfillEnumerateReport { JobId = job.JobId, LinkedIncluded = job.IncludeLinked, KsefIncluded = job.IncludeKsef };
             int total = Math.Max(1, job.Clients.Count);
 
             for (int i = 0; i < job.Clients.Count; i++)
@@ -150,7 +152,7 @@ namespace NexoBridge.Services
 
                 ProductId produkt = ResolveProduct(client.Product);
                 (List<BackfillManifestRow> rows, int skippedAlreadyLinked, string error) = await EnumerateOneClientInChildProcessAsync(
-                    job.Username, job.Password, client, produkt, job.Year, job.IncludeLinked, cancellationToken);
+                    job.Username, job.Password, client, produkt, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef);
 
                 if (error != null && error.Contains(ZlyProduktKomunikat, StringComparison.OrdinalIgnoreCase))
                 {
@@ -159,7 +161,7 @@ namespace NexoBridge.Services
                     _logger.LogWarning("[BACKFILL ENUMERATE] Klient {Nip} ({Database}): logowanie jako {Produkt} odrzucone - ponawiam jako {Drugi}.",
                         client.Nip, client.DatabaseName, produkt, drugi);
                     (rows, skippedAlreadyLinked, error) = await EnumerateOneClientInChildProcessAsync(
-                        job.Username, job.Password, client, drugi, job.Year, job.IncludeLinked, cancellationToken);
+                        job.Username, job.Password, client, drugi, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef);
                 }
 
                 if (error != null)
@@ -232,8 +234,11 @@ namespace NexoBridge.Services
 
         // ================== PRACA W IZOLOWANYM PROCESIE POTOMNYM (wołane z Program.cs) ==================
 
-        public List<BackfillManifestRow> EnumerateOneClient(Uchwyt sfera, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, out int skippedAlreadyLinked)
+        public List<BackfillManifestRow> EnumerateOneClient(Uchwyt sfera, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, out int skippedAlreadyLinked, bool includeKsef = false)
         {
+            // Numery KSeF: jak includeLinked wszystkie zapisy (także z linkiem) wracają do Klasyfikatora, ale brak listy
+            // linków nie jest tu błędem - link służy tylko jako dodatkowa wskazówka dopasowania faktury.
+            bool wszystkieZapisy = includeLinked || includeKsef;
             skippedAlreadyLinked = 0;
             var rows = new List<BackfillManifestRow>();
 
@@ -243,7 +248,7 @@ namespace NexoBridge.Services
             NexoCommentReader.LinkedCommentIndex linki = NexoCommentReader.LinkedComments(komentarzeManager, out string bladOdczytu);
             if (linki == null)
             {
-                if (includeLinked)
+                if (includeLinked && !includeKsef)
                 {
                     // Bez listy istniejących linków weryfikacja/naprawa uznałaby podlinkowane zapisy za puste
                     // i dopisała drugi link - lepiej oddać błąd klienta.
@@ -253,7 +258,7 @@ namespace NexoBridge.Services
                 _logger.LogWarning("[BACKFILL ENUMERATE] {Database}: nie udało się ustalić zapisów z linkiem ({Blad}) - enumeruję wszystkie, zapis i tak pominie duplikaty.", client.DatabaseName, bladOdczytu);
             }
 
-            foreach (string interfaceName in produkt == ProductId.Rewizor ? RewizorManagerInterfaces : RachmistrzManagerInterfaces)
+            foreach (string interfaceName in produkt == ProductId.Rewizor ? (includeKsef ? RewizorKsefManagerInterfaces : RewizorManagerInterfaces) : RachmistrzManagerInterfaces)
             {
                 object manager = SferaReflectionHelpers.GetManagerByInterfaceName(sfera, interfaceName);
                 if (manager == null)
@@ -270,7 +275,7 @@ namespace NexoBridge.Services
                     int? id = SferaReflectionHelpers.ReadIntCandidate(entity, "Id");
                     List<NexoCommentReader.CommentInfo> istniejace = null;
                     bool maLink = podpiete != null && id.HasValue && podpiete.TryGetValue(id.Value, out istniejace);
-                    if (maLink && !includeLinked)
+                    if (maLink && !wszystkieZapisy)
                     {
                         if (CzyZRoku(entity, year))
                         {
@@ -286,6 +291,10 @@ namespace NexoBridge.Services
                     }
 
                     row.Product = produkt.ToString();
+                    if (includeKsef)
+                    {
+                        row.NumerKsef = CzytajNumerKsef(entity);
+                    }
 
                     if (maLink)
                     {
@@ -302,6 +311,13 @@ namespace NexoBridge.Services
             _logger.LogInformation("[BACKFILL ENUMERATE] {Database}: produkt={Produkt}; rok={Year}; wierszy={Rows}; z linkiem={Linked}; pominiętych z linkiem={Skipped}; includeLinked={IncludeLinked}",
                 client.DatabaseName, produkt, year, rows.Count, rows.Count(r => r.ExistingLinks?.Count > 0), skippedAlreadyLinked, includeLinked);
             return rows;
+        }
+
+        /// <summary>Numer KSeF zapisu księgowego; pusty ("" albo null) oznacza brak numeru - zwracamy null.</summary>
+        internal static string CzytajNumerKsef(object entity)
+        {
+            string numer = SferaReflectionHelpers.ReadStringCandidate(entity, "NumerKSeF");
+            return string.IsNullOrWhiteSpace(numer) ? null : numer.Trim();
         }
 
         // Ten sam filtr roku co w BuildRow - żeby licznik pominiętych obejmował tylko zapisy z backfillowanego roku.
@@ -618,7 +634,7 @@ namespace NexoBridge.Services
         // ================== SPAWNOWANIE PROCESÓW POTOMNYCH (analogiczne do PayrollCountsService) ==================
 
         private async Task<(List<BackfillManifestRow> Rows, int SkippedAlreadyLinked, string Error)> EnumerateOneClientInChildProcessAsync(
-            string username, string password, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, CancellationToken cancellationToken)
+            string username, string password, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, CancellationToken cancellationToken, bool includeKsef = false)
         {
             var request = new BackfillEnumerateClientWorkerRequest
             {
@@ -629,6 +645,7 @@ namespace NexoBridge.Services
                 DatabaseName = client.DatabaseName,
                 Year = year,
                 IncludeLinked = includeLinked,
+                IncludeKsef = includeKsef,
                 Product = produkt.ToString()
             };
 

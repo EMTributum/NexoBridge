@@ -21,6 +21,9 @@ namespace NexoBridge.Models
         // Tryb weryfikacji/naprawy w Klasyfikatorze: zapisy, które już mają link, NIE są pomijane, tylko
         // wracają z ExistingLinks - Klasyfikator porównuje je z dopasowaniem w Scanye.
         public bool IncludeLinked { get; set; }
+        // Uzupełnianie numerów KSeF: zapisy wracają z obecnym NumerKsef (także te z linkiem, jak przy IncludeLinked),
+        // a Rewizor oddaje dekrety (DK) i zapisy VAT. Linków backfillu to nie dotyczy.
+        public bool IncludeKsef { get; set; }
         public List<BackfillClientRef> Clients { get; set; } = new List<BackfillClientRef>();
     }
 
@@ -41,6 +44,8 @@ namespace NexoBridge.Models
         public string Product { get; set; }
         // Tylko przy IncludeLinked: komentarze z linkiem do podglądu, które zapis już ma.
         public List<BackfillExistingLink> ExistingLinks { get; set; } = new List<BackfillExistingLink>();
+        // Tylko przy IncludeKsef: numer KSeF zapisany teraz na zapisie księgowym (null = pusto).
+        public string NumerKsef { get; set; }
     }
 
     public class BackfillExistingLink
@@ -65,6 +70,8 @@ namespace NexoBridge.Models
         // Potwierdzenie dla Klasyfikatora, że ta wersja NexoBridge obsłużyła IncludeLinked (starsza zwracałaby
         // wiersze bez ExistingLinks, a naprawa dopisałaby wtedy drugi link zamiast podmienić zły).
         public bool LinkedIncluded { get; set; }
+        // Potwierdzenie obsługi IncludeKsef (starsza wersja zwracałaby wiersze bez NumerKsef i wszystkie wyglądałyby na puste).
+        public bool KsefIncluded { get; set; }
     }
 
     public class BackfillCommentRow
@@ -101,5 +108,55 @@ namespace NexoBridge.Models
         public int Verified { get; set; }
         public int Unverified { get; set; }
         public List<string> Errors { get; set; } = new List<string>();
+    }
+
+    // ===== Uzupełnianie numerów KSeF na zapisach księgowych =====
+
+    public class BackfillKsefRow
+    {
+        public string DatabaseName { get; set; }
+        // KPiR / VAT / EP (Rachmistrz) albo DK / VAT (Rewizor).
+        public string EntityType { get; set; }
+        public int RachmistrzId { get; set; }
+        public string NumerDokumentu { get; set; }
+        // Numer KSeF ze Scanye do wpisania na zapisie.
+        public string KsefNumber { get; set; }
+        public string Product { get; set; }
+    }
+
+    public class BackfillWriteKsefJob
+    {
+        public string JobId { get; set; }
+        public string Username { get; set; }
+        public string Password { get; set; }
+        public List<BackfillKsefRow> Rows { get; set; } = new List<BackfillKsefRow>();
+    }
+
+    /// <summary>Wiersz wymagający uwagi: konflikt (w Nexo inny numer), błąd zapisu albo zapis niezweryfikowany odczytem.</summary>
+    public class BackfillKsefProblem
+    {
+        public string DatabaseName { get; set; }
+        public string EntityType { get; set; }
+        public int RachmistrzId { get; set; }
+        public string NumerDokumentu { get; set; }
+        public string Status { get; set; } // conflict / failed / unverified
+        public string Message { get; set; }
+        // Przy konflikcie: numer, który w Nexo już jest (nie został nadpisany).
+        public string CurrentKsef { get; set; }
+    }
+
+    public class BackfillWriteKsefReport
+    {
+        public string JobId { get; set; }
+        public string Status { get; set; } = "PENDING";
+        public string Message { get; set; }
+        public int Written { get; set; }
+        // Numer już był równy (np. Rewizor: zapis na dekrecie sam przeniósł go na zapis VAT).
+        public int AlreadyPresent { get; set; }
+        public int Conflicts { get; set; }
+        public int Failed { get; set; }
+        public int Verified { get; set; }
+        public int Unverified { get; set; }
+        public List<BackfillKsefProblem> Problems { get; set; } = new List<BackfillKsefProblem>();
     }
 }
