@@ -112,6 +112,16 @@ namespace NexoBridge
                 return;
             }
 
+            // Tryb procesu potomnego tworzenia deklaracji ZUS i zaliczki PIT JEDNEJ firmy - patrz
+            // KadryDeklaracjeService i RunKadryDeklaracjeWorker. Ten sam powód wczesnej, samotnej gałęzi w Main.
+            if (args.Length > 0 && string.Equals(args[0], "--deklaracje-client-worker", StringComparison.Ordinal))
+            {
+                LoadEnvironment();
+                RegisterNexoRuntimeResolvers();
+                Environment.Exit(RunKadryDeklaracjeWorker());
+                return;
+            }
+
             // Tryb procesu potomnego naliczania list płac i rachunków JEDNEJ firmy - patrz
             // KadryListyPlacService i RunKadryListyPlacWorker. Ten sam powód wczesnej, samotnej gałęzi w Main.
             if (args.Length > 0 && string.Equals(args[0], "--listy-plac-client-worker", StringComparison.Ordinal))
@@ -311,6 +321,8 @@ namespace NexoBridge
                 builder.Services.AddSingleton<KadryListyPlacResultStore>();
                 builder.Services.AddSingleton<KadryRozliczeniaWlJobQueue>();
                 builder.Services.AddSingleton<KadryRozliczeniaWlResultStore>();
+                builder.Services.AddSingleton<KadryDeklaracjeJobQueue>();
+                builder.Services.AddSingleton<KadryDeklaracjeResultStore>();
                 builder.Services.AddHttpClient<NexoBridgeErrorReporter>();
                 builder.Services.AddHttpClient<RcpSourceClient>();
                 builder.Services.AddHostedService<NexoBackgroundWorker>();
@@ -329,6 +341,7 @@ namespace NexoBridge
                 builder.Services.AddHostedService<BackfillWriteCommentsBackgroundWorker>();
                 builder.Services.AddHostedService<KadryListyPlacBackgroundWorker>();
                 builder.Services.AddHostedService<KadryRozliczeniaWlBackgroundWorker>();
+                builder.Services.AddHostedService<KadryDeklaracjeBackgroundWorker>();
 
                 var app = builder.Build();
 
@@ -380,6 +393,7 @@ namespace NexoBridge
                 app.MapKadryEzlaEndpoints();
                 app.MapKadryListyPlacEndpoints();
                 app.MapKadryRozliczeniaWlEndpoints();
+                app.MapKadryDeklaracjeEndpoints();
 
                 Log.Information("NexoBridge nasłuchuje na porcie 5000...");
                 app.Run("http://0.0.0.0:5000");
@@ -792,6 +806,88 @@ namespace NexoBridge
             }
 
             return KadryRozliczeniaWlLogic.BuildResult(outcome, warnings);
+        }
+
+        /// <summary>Proces potomny tworzenia deklaracji ZUS i zaliczki PIT jednej firmy (ZAPIS w bazie klienta): najpierw odczyt SQL
+        /// (listy za miesiąc: zatwierdzone? ile wypłat? suma zaliczek), potem - tylko gdy wszystkie listy są zatwierdzone - sesja
+        /// Gratyfikanta i KadryDeklaracjeExtractor. Wynik (KadryDeklaracjeResult) wraca jako JSON między znacznikami na stdout.</summary>
+        private static int RunKadryDeklaracjeWorker()
+        {
+            try
+            {
+                string inputJson = Console.In.ReadToEnd();
+                var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                KadryDeklaracjeWorkerRequest request = JsonSerializer.Deserialize<KadryDeklaracjeWorkerRequest>(inputJson, jsonOptions);
+
+                KadryDeklaracjeResult result = RunKadryDeklaracje(request);
+
+                string outputJson = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                Console.Out.Write(PayrollWorkerResultStartMarker);
+                Console.Out.Write(outputJson);
+                Console.Out.Write(PayrollWorkerResultEndMarker);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[deklaracje-client-worker] Krytyczny błąd: {ex}");
+                return 1;
+            }
+        }
+
+        private static KadryDeklaracjeResult RunKadryDeklaracje(KadryDeklaracjeWorkerRequest request)
+        {
+            var warnings = new List<string>();
+
+            // 1) Listy za miesiąc (SELECT na koncie tylko do odczytu) - bez tego nie wiemy, czy wolno tworzyć deklaracje.
+            KadryDeklaracjeListStats stats;
+            try
+            {
+                stats = KadryDeklaracjeSql.ReadStats(request.DatabaseName, request.PeriodYear, request.PeriodMonth);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[deklaracje-client-worker] Odczyt list za miesiąc: {ex}");
+                return KadryDeklaracjeLogic.BuildResult(new KadryDeklaracjeOutcome
+                {
+                    ErrorCode = KadryDeklaracjeErrorCode.ReadFailed,
+                    ErrorMessage = $"Nie udało się odczytać list płac z bazy (nic nie zostało utworzone): {KadryDeklaracjeLogic.Truncate(ex.GetBaseException().Message, 300)}",
+                }, warnings);
+            }
+
+            // 2) Niezatwierdzone listy -> nic nie tworzymy (nasza zasada; samo Nexo wzięłoby do deklaracji także niezatwierdzone).
+            if (KadryDeklaracjeLogic.TryBlockForUnapprovedLists(stats, out KadryDeklaracjeOutcome blocked))
+            {
+                return KadryDeklaracjeLogic.BuildResult(blocked, warnings);
+            }
+
+            // 3) Sesja Gratyfikanta i tworzenie deklaracji.
+            KadryDeklaracjeOutcome outcome;
+            var silnik = new SferaEngine();
+            try
+            {
+                try
+                {
+                    silnik.Uruchom(request.Username, request.Password, request.DatabaseName, ProductId.Gratyfikant);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[deklaracje-client-worker] Logowanie do Sfery: {ex}");
+                    return KadryDeklaracjeLogic.BuildResult(new KadryDeklaracjeOutcome
+                    {
+                        ListsCount = stats.ListsCount,
+                        ErrorCode = KadryDeklaracjeErrorCode.LoginFailed,
+                        ErrorMessage = $"Nie udało się zalogować do Sfery nexo (Gratyfikant): {KadryDeklaracjeLogic.Truncate(ex.GetBaseException().Message, 300)}",
+                    }, warnings);
+                }
+
+                outcome = KadryDeklaracjeExtractor.Run(silnik.Sfera, request.PeriodYear, request.PeriodMonth, stats, warnings);
+            }
+            finally
+            {
+                ZwolnijSesjeProcesuPotomnego(silnik, "deklaracje-client-worker");
+            }
+
+            return KadryDeklaracjeLogic.BuildResult(outcome, warnings);
         }
 
         /// <summary>Dispose sesji Sfery w procesie potomnym POZA blokiem liczenia - wyjątek z Dispose
