@@ -698,15 +698,12 @@ namespace NexoBridge
                 Message = message,
             };
 
-            // 1) Plik Sledz.xsd obok exe i w katalogu nexo - bez niego silnik kończy każdą wypłatę błędem, a Zakoncz() kasuje puste listy.
-            var missing = KadryListyPlacLogic.MissingSchemaFiles(new[]
+            // 1) Plik Sledz.xsd (wzorzec w NexoDLLs\Schemas, kopia obok exe) - bez niego silnik kończy każdą wypłatę błędem,
+            //    a Zakoncz() kasuje puste listy.
+            string schemaError = KadryListyPlacLogic.EnsureSledzSchema(AppContext.BaseDirectory);
+            if (schemaError != null)
             {
-                AppContext.BaseDirectory,
-                Environment.GetEnvironmentVariable("NEXO_BIN_PATH"),
-            });
-            if (missing.Count > 0)
-            {
-                return Early(KadryListyPlacErrorCode.MissingSchema, KadryListyPlacLogic.MissingSchemaMessage(missing));
+                return Early(KadryListyPlacErrorCode.MissingSchema, schemaError);
             }
 
             // 2) Stan list PRZED naliczaniem (SELECT) - bez niego nie wiemy, co powstało w tym przebiegu, więc nie zapisujemy.

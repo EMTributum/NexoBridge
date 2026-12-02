@@ -69,7 +69,7 @@ namespace NexoBridge.Services
         public const string NothingCreatedMessage = "Naliczanie nie utworzyło żadnej listy.";
         public const string AllFailedMessage = "Gratyfikant nie naliczył żadnej wypłaty ani rachunku – szczegóły przy osobach.";
 
-        /// <summary>Plik schematu śledzenia, którego silnik naliczania potrzebuje obok exe (i w katalogu nexo).</summary>
+        /// <summary>Plik schematu śledzenia, którego silnik naliczania potrzebuje obok exe.</summary>
         public static readonly string SledzSchemaRelativePath = Path.Combine("Schemas", "Sledz.xsd");
 
         public static bool IsLockException(Exception exception)
@@ -99,19 +99,52 @@ namespace NexoBridge.Services
             return (KadryListyPlacErrorCode.EngineError, $"Błąd silnika naliczania w Gratyfikancie: {detail}");
         }
 
-        /// <summary>Brakujące pliki Sledz.xsd w podanych katalogach (null / puste ścieżki są pomijane).</summary>
-        public static List<string> MissingSchemaFiles(IEnumerable<string> directories)
+        /// <summary>Pilnuje pliku Sledz.xsd przed naliczaniem. Wzorzec leży w NexoDLLs\Schemas (razem z resztą schematów nexo),
+        /// a silnik czyta go obok exe - brakującą albo inną kopię obok exe odtwarzamy ze wzorca.
+        /// Zwraca null, gdy plik jest na miejscu, inaczej komunikat błędu.</summary>
+        public static string EnsureSledzSchema(string baseDirectory)
         {
-            return directories
-                .Where(d => !string.IsNullOrWhiteSpace(d))
-                .Select(d => Path.Combine(d, SledzSchemaRelativePath))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(p => !File.Exists(p))
-                .ToList();
+            string source = Path.Combine(baseDirectory, "NexoDLLs", SledzSchemaRelativePath);
+            if (!File.Exists(source))
+            {
+                return MissingSchemaMessage(source);
+            }
+
+            string target = Path.Combine(baseDirectory, SledzSchemaRelativePath);
+            if (SameFile(source, target))
+            {
+                return null;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(source, target, true);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // Równoległe naliczanie innej firmy mogło właśnie skopiować ten sam plik.
+                return SameFile(source, target)
+                    ? null
+                    : $"Nie udało się skopiować pliku Sledz.xsd z {source} do {target}: {Truncate(ex.Message, MaxMessageLength)}";
+            }
         }
 
-        public static string MissingSchemaMessage(IReadOnlyCollection<string> missing)
-            => "Brak pliku Schemas\\Sledz.xsd (" + string.Join("; ", missing) + ") – bez niego Gratyfikant nie zapisuje wypłat. Zbuduj i wdróż NexoBridge od nowa.";
+        private static bool SameFile(string source, string target)
+        {
+            if (!File.Exists(target))
+            {
+                return false;
+            }
+
+            var s = new FileInfo(source);
+            var t = new FileInfo(target);
+            return s.Length == t.Length && s.LastWriteTimeUtc == t.LastWriteTimeUtc;
+        }
+
+        public static string MissingSchemaMessage(string missingPath)
+            => $"Brak pliku {missingPath} – bez niego Gratyfikant nie zapisuje wypłat. Skopiuj tam Sledz.xsd z NexoDLLs\\Schemas w kodzie NexoBridge.";
 
         /// <summary>PAYROLL / BILLS / MIXED / EMPTY wg zawartości listy.</summary>
         public static string KindOf(int payoutCount, int billCount)

@@ -180,19 +180,11 @@ namespace NexoBridge.Tests
         }
 
         [Fact]
-        public void MissingSchemaMessage_NamesEveryMissingFile()
+        public void MissingSchemaMessage_NamesMissingFile()
         {
-            string message = KadryListyPlacLogic.MissingSchemaMessage(new[] { @"C:\a\Schemas\Sledz.xsd", @"C:\b\Schemas\Sledz.xsd" });
+            string message = KadryListyPlacLogic.MissingSchemaMessage(@"C:\EMTApp\NexoDLLs\Schemas\Sledz.xsd");
 
-            Assert.Contains(@"C:\a\Schemas\Sledz.xsd", message);
-            Assert.Contains(@"C:\b\Schemas\Sledz.xsd", message);
-        }
-
-        [Fact]
-        public void MissingSchemaFiles_NoDirectories_ReturnsEmpty()
-        {
-            Assert.Empty(KadryListyPlacLogic.MissingSchemaFiles(new string[0]));
-            Assert.Empty(KadryListyPlacLogic.MissingSchemaFiles(new string[] { null, "  " }));
+            Assert.Contains(@"C:\EMTApp\NexoDLLs\Schemas\Sledz.xsd", message);
         }
 
         [Fact]

@@ -232,25 +232,59 @@ namespace NexoBridge.Tests
         }
 
         [Fact]
-        public void MissingSchemaFiles_ReportsDirectoriesWithoutSledz_AndIgnoresEmptyOnes()
+        public void EnsureSledzSchema_NoFileInNexoDlls_ReportsThatPath()
         {
-            string withFile = Path.Combine(Path.GetTempPath(), "lp-test-" + Guid.NewGuid().ToString("N"));
-            string withoutFile = Path.Combine(Path.GetTempPath(), "lp-test-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path.Combine(withFile, "Schemas"));
-            Directory.CreateDirectory(withoutFile);
-            File.WriteAllText(Path.Combine(withFile, "Schemas", "Sledz.xsd"), "<x/>");
+            string baseDir = Path.Combine(Path.GetTempPath(), "lp-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(baseDir);
             try
             {
-                var missing = KadryListyPlacLogic.MissingSchemaFiles(new[] { withFile, withoutFile, null, "", withFile });
+                string error = KadryListyPlacLogic.EnsureSledzSchema(baseDir);
 
-                var only = Assert.Single(missing);
-                Assert.StartsWith(withoutFile, only);
-                Assert.Empty(KadryListyPlacLogic.MissingSchemaFiles(new[] { withFile }));
+                Assert.Contains(Path.Combine(baseDir, "NexoDLLs", "Schemas", "Sledz.xsd"), error);
+                Assert.False(File.Exists(Path.Combine(baseDir, "Schemas", "Sledz.xsd")));
             }
             finally
             {
-                Directory.Delete(withFile, true);
-                Directory.Delete(withoutFile, true);
+                Directory.Delete(baseDir, true);
+            }
+        }
+
+        [Fact]
+        public void EnsureSledzSchema_CopiesFileFromNexoDllsNextToExe()
+        {
+            string baseDir = Path.Combine(Path.GetTempPath(), "lp-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(baseDir, "NexoDLLs", "Schemas"));
+            File.WriteAllText(Path.Combine(baseDir, "NexoDLLs", "Schemas", "Sledz.xsd"), "<x/>");
+            try
+            {
+                Assert.Null(KadryListyPlacLogic.EnsureSledzSchema(baseDir));
+                Assert.Equal("<x/>", File.ReadAllText(Path.Combine(baseDir, "Schemas", "Sledz.xsd")));
+
+                // Drugie wywołanie: kopia już jest - nic się nie dzieje.
+                Assert.Null(KadryListyPlacLogic.EnsureSledzSchema(baseDir));
+            }
+            finally
+            {
+                Directory.Delete(baseDir, true);
+            }
+        }
+
+        [Fact]
+        public void EnsureSledzSchema_ReplacesOutdatedCopyNextToExe()
+        {
+            string baseDir = Path.Combine(Path.GetTempPath(), "lp-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(baseDir, "NexoDLLs", "Schemas"));
+            Directory.CreateDirectory(Path.Combine(baseDir, "Schemas"));
+            File.WriteAllText(Path.Combine(baseDir, "NexoDLLs", "Schemas", "Sledz.xsd"), "<nowy/>");
+            File.WriteAllText(Path.Combine(baseDir, "Schemas", "Sledz.xsd"), "<stary/>");
+            try
+            {
+                Assert.Null(KadryListyPlacLogic.EnsureSledzSchema(baseDir));
+                Assert.Equal("<nowy/>", File.ReadAllText(Path.Combine(baseDir, "Schemas", "Sledz.xsd")));
+            }
+            finally
+            {
+                Directory.Delete(baseDir, true);
             }
         }
 

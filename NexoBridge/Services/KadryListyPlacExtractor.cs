@@ -16,7 +16,7 @@ namespace NexoBridge.Services
     /// Ponowne uruchomienie za ten sam miesiąc: DaneKompletne = false i nic się nie zapisuje.
     /// Wymaga sesji ProductId.Gratyfikant. Inicjalizuj() bierze blokadę aplikacyjną nexo (gdy ktoś ma otwarty kreator -
     /// wyjątek blokady). Na końcu ZAWSZE Zakoncz() + Dispose(); Zakoncz() po cichu usuwa puste listy, dlatego brak
-    /// pliku Schemas\Sledz.xsd jest sprawdzany PRZED startem (patrz KadryListyPlacLogic.MissingSchemaFiles).
+    /// pliku Schemas\Sledz.xsd jest sprawdzany PRZED startem (patrz KadryListyPlacLogic.EnsureSledzSchema).
     /// </summary>
     internal static class KadryListyPlacExtractor
     {
