@@ -5,10 +5,14 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace NexoBridge.Services
 {
@@ -34,7 +38,7 @@ namespace NexoBridge.Services
     /// Co czyta (miesiąc M = [start, end)), wszystko w ModelDanychContainer.*:
     ///   Deklaracje         - kończące się w M (Okres_DataKoncowa), okres do 3 miesięcy: V7M/V7K, VAT-UE, zaliczki PIT/CIT, kadrowe;
     ///   JednolitePlikiKontrolne - pliki JPK z DataOd = start (StatusWysylki 200 = UPO; V7M w Deklaracje nie ma wysyłki);
-    ///   PolaDeklaracji     - pola 12, 21, 23, 29 V7M miesiąca (transakcje unijne);
+    ///   PolaDeklaracji i miesięczna ewidencja JPK - transakcje do VAT-UE z V7M, V7K i WNT z VAT-8;
     ///   Wspolnicy (Aktywny) + OkresyRozliczenPIT - ostatni okres z Poczatek &lt; end: forma opodatkowania i metoda zaliczek;
     ///   OkresyRozliczenVAT - Metoda ostatniego okresu (4 = kwartalna - obserwacja 04.12, do potwierdzenia);
     ///   Firmy              - MojaFirma_FormaPrawna własnej firmy (1 = osoba fizyczna, 0 = pozostałe; obserwacja 04.12 na bazach klientów).
@@ -47,8 +51,9 @@ namespace NexoBridge.Services
         private const string NexoDatabasePrefix = GratyfikantReadOnlyAccess.NexoDatabasePrefix;
         private const string ReadWhat = "kontroli zamknięcia miesiąca";
 
-        // Numery pól V7M z transakcjami unijnymi: 12 usługi art. 100, 21 WDT, 23 WNT, 29 import usług art. 28b od podatników UE.
-        private static readonly string[] EuFieldNumbers = { "12", "21", "23", "29" };
+        // Numery pól z transakcjami wykazywanymi w VAT-UE: 12 świadczone usługi art. 100, 21 WDT, 23 WNT.
+        private static readonly string[] EuFieldNumbers = { "12", "21", "23" };
+        private static readonly string[] JpkEuFieldNames = EuFieldNumbers.Select(n => "K_" + n).ToArray();
 
         private const string VatSql = @"
             SELECT TOP 1 Metoda
@@ -58,8 +63,10 @@ namespace NexoBridge.Services
 
         private const string DeclarationsSql = @"
             SELECT d.Id, d.Nazwa, d.WersjaRobocza, d.Korekta, d.StatusWysylki, d.DataWysylki, d.KwotaZobowiazania,
+                   COALESCE(o.Podmiot_Id, d.Podmiot_Id) AS Podatnik_Id,
                    d.Okres_DataPoczatkowa, d.Okres_DataKoncowa, d.DataWystawienia
             FROM ModelDanychContainer.Deklaracje d
+            LEFT JOIN ModelDanychContainer.Deklaracje o ON o.Id = d.DeklaracjaPierwotna_Id
             WHERE d.Okres_DataKoncowa >= @start AND d.Okres_DataKoncowa < @end
               AND DATEDIFF(month, d.Okres_DataPoczatkowa, d.Okres_DataKoncowa) <= 2
             ORDER BY d.Nazwa, d.Id";
@@ -73,14 +80,27 @@ namespace NexoBridge.Services
         private const string EuFieldsSql = @"
             SELECT p.Numer, p.Wartosc
             FROM ModelDanychContainer.PolaDeklaracji p
-            WHERE p.Deklaracja_Id = @id AND p.Numer IN ('12', '21', '23', '29')";
+            WHERE p.Deklaracja_Id = @id AND p.Numer IN ('12', '21', '23')";
+
+        private const string Vat8WntSql = @"
+            SELECT p.Wartosc
+            FROM ModelDanychContainer.PolaDeklaracji p
+            WHERE p.Deklaracja_Id = @id AND p.Numer = '10'";
+
+        private const string JpkMonthlyXmlSql = @"
+            SELECT TOP (8) Xml
+            FROM ModelDanychContainer.JednolitePlikiKontrolne
+            WHERE DataOd = @start AND Rodzaj IN (10, 11)
+              AND DATALENGTH(Xml) BETWEEN 1 AND 16777216
+            ORDER BY Id DESC";
 
         private const string PitSql = @"
-            SELECT x.FormaOpodatkowania, x.MetodaOplacaniaZaliczek
-            FROM (SELECT o.FormaOpodatkowania, o.MetodaOplacaniaZaliczek,
+            SELECT x.FormaOpodatkowania, x.MetodaOplacaniaZaliczek, x.Podatnik_Id
+            FROM (SELECT o.FormaOpodatkowania, o.MetodaOplacaniaZaliczek, a.Podmiot_Id AS Podatnik_Id,
                          ROW_NUMBER() OVER (PARTITION BY o.Wspolnik_Id ORDER BY o.Poczatek DESC) AS rn
                   FROM ModelDanychContainer.OkresyRozliczenPIT o
                   JOIN ModelDanychContainer.Wspolnicy w ON w.Id = o.Wspolnik_Id
+                  LEFT JOIN ModelDanychContainer.Osoby a ON a.Id = w.Osoba_Id
                   WHERE w.Aktywny = 1 AND (o.Poczatek IS NULL OR o.Poczatek < @end)) x
             WHERE x.rn = 1";
 
@@ -97,7 +117,7 @@ namespace NexoBridge.Services
             FROM ModelDanychContainer.Deklaracje d
             WHERE d.Okres_DataKoncowa >= DATEADD(month, -12, @start) AND d.Okres_DataKoncowa < @start
               AND DATEDIFF(month, d.Okres_DataPoczatkowa, d.Okres_DataKoncowa) <= 2
-              AND (d.Nazwa LIKE 'Zaliczka%CIT%' OR d.Nazwa LIKE '%CIT-8E%')";
+              AND (LOWER(LTRIM(RTRIM(d.Nazwa))) = N'zaliczka miesięczna cit' OR d.Nazwa LIKE '%CIT-8E%')";
 
         private static readonly Regex ForbiddenSqlRegex = new(
             @"\b(INSERT|UPDATE|DELETE|MERGE|EXEC|EXECUTE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|INTO|DBCC|BACKUP|RESTORE|SHUTDOWN|KILL)\b|;",
@@ -182,6 +202,7 @@ namespace NexoBridge.Services
             item.Declarations = new();
             item.JpkFiles = new();
             item.EuFields = null;
+            item.EuFieldsSource = null;
             item.PitForms = new();
             item.CitDeclarationsPrevious12Months = 0;
             item.Cit8eDeclarationsPrevious12Months = 0;
@@ -214,25 +235,114 @@ namespace NexoBridge.Services
                 SentAt = DateTimeText(Date(r["DataWysylki"])),
             }).ToList();
 
-            // Pola unijne tylko z V7M (V7K nie ma danych miesięcznych). Przy kilku V7M: ostatnia niebędąca wersją roboczą, inaczej ostatnia.
-            var v7m = item.Declarations.Where(d => d.Name == "V7M").ToList();
-            if (v7m.Count > 0)
-            {
-                var chosen = v7m.LastOrDefault(d => !d.IsDraft) ?? v7m.Last();
-                var fieldRows = await QueryAsync(connection, EuFieldsSql, p => p.Add("@id", System.Data.SqlDbType.Int).Value = chosen.Id, cancellationToken);
-                item.EuFields = BuildEuFields(fieldRows.Select(r => (Str(r["Numer"]), Str(r["Wartosc"]))));
-            }
+            await FillEuFieldsAsync(connection, start, period, item, cancellationToken);
 
             var pitRows = await QueryAsync(connection, PitSql, period, cancellationToken);
             item.PitForms = pitRows.Select(r => new KzmPitForm
             {
                 Form = Int(r["FormaOpodatkowania"]) ?? 0,
                 Quarterly = Int(r["MetodaOplacaniaZaliczek"]) == 1,
+                TaxpayerId = Int(r["Podatnik_Id"]),
             }).ToList();
 
             var cit = await QueryAsync(connection, CitHistorySql, period, cancellationToken);
             item.CitDeclarationsPrevious12Months = cit.Count > 0 ? Int(cit[0]["Cnt"]) ?? 0 : 0;
             item.Cit8eDeclarationsPrevious12Months = cit.Count > 0 ? Int(cit[0]["Cnt8E"]) ?? 0 : 0;
+        }
+
+        private static async Task FillEuFieldsAsync(
+            SqlConnection connection, DateTime month, Action<SqlParameterCollection> period,
+            KzmClientResult item, CancellationToken cancellationToken)
+        {
+            bool quarterly = item.VatMethod == 4 || item.Declarations.Any(d => d.Name == "V7K");
+            var v7m = quarterly ? null : LatestDeclaration(item.Declarations, "V7M");
+            if (v7m != null)
+            {
+                var fields = await QueryAsync(connection, EuFieldsSql, p => AddDeclarationId(p, v7m.Id), cancellationToken);
+                item.EuFields = BuildEuFields(fields.Select(r => (Str(r["Numer"]), Str(r["Wartosc"]))));
+                item.EuFieldsSource = "v7m";
+                return;
+            }
+
+            if (item.JpkFiles.Any(file => file.Kind is 10 or 11))
+            {
+                var files = await QueryAsync(connection, JpkMonthlyXmlSql, period, cancellationToken);
+                foreach (var file in files)
+                {
+                    if (file["Xml"] is not byte[] xml) continue;
+                    var fields = ReadMonthlyJpkEuFields(xml, month);
+                    if (fields == null) continue;
+                    item.EuFields = fields;
+                    item.EuFieldsSource = "jpk";
+                    return;
+                }
+            }
+
+            var vat8 = LatestDeclaration(item.Declarations, "VAT-8");
+            if (vat8 != null)
+            {
+                var fields = await QueryAsync(connection, Vat8WntSql, p => AddDeclarationId(p, vat8.Id), cancellationToken);
+                // VAT-8 może potwierdzić WNT, ale pusta poz. 10 nie wyklucza np. usług świadczonych w UE.
+                decimal wnt = fields.Select(r => ParseAmount(Str(r["Wartosc"]))).FirstOrDefault(value => value != 0m);
+                if (wnt != 0m)
+                {
+                    item.EuFields = BuildEuFields(new[] { ("23", wnt.ToString(CultureInfo.InvariantCulture)) });
+                    item.EuFieldsSource = "vat8";
+                }
+            }
+        }
+
+        private static KzmDeclaration LatestDeclaration(List<KzmDeclaration> declarations, string name)
+        {
+            var matching = declarations.Where(d => d.Name == name);
+            return matching.LastOrDefault(d => !d.IsDraft) ?? matching.LastOrDefault();
+        }
+
+        private static void AddDeclarationId(SqlParameterCollection parameters, int id) =>
+            parameters.Add("@id", System.Data.SqlDbType.Int).Value = id;
+
+        /// <summary>JPK_V7K ma miesięczną ewidencję nawet gdy jego część deklaracyjna sumuje kwartał.</summary>
+        public static List<KzmEuField> ReadMonthlyJpkEuFields(byte[] xml, DateTime month)
+        {
+            if (xml == null || xml.Length == 0) return null;
+            try
+            {
+                using var buffer = new MemoryStream(xml, writable: false);
+                using var compressed = xml.Length >= 2 && xml[0] == 0x1f && xml[1] == 0x8b
+                    ? new GZipStream(buffer, CompressionMode.Decompress)
+                    : null;
+                using var reader = XmlReader.Create((Stream)compressed ?? buffer, new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null,
+                    MaxCharactersInDocument = 32 * 1024 * 1024,
+                });
+                var root = XDocument.Load(reader).Root;
+                if (root == null || root.Name.LocalName != "JPK") return null;
+                var ns = root.Name.Namespace;
+                var header = root.Element(ns + "Naglowek");
+                var records = root.Element(ns + "Ewidencja");
+                if ((int?)header?.Element(ns + "Rok") != month.Year ||
+                    (int?)header?.Element(ns + "Miesiac") != month.Month ||
+                    records?.Element(ns + "SprzedazCtrl") == null ||
+                    records.Element(ns + "ZakupCtrl") == null)
+                {
+                    return null;
+                }
+
+                // WNT (K_23) pokazuje się w części podatku należnego, czyli w SprzedazWiersz.
+                // Każdy zapis sprawdzamy osobno, żeby transakcje o przeciwstawnych kwotach nie znikały po zsumowaniu.
+                var present = records.Elements(ns + "SprzedazWiersz")
+                    .Elements()
+                    .Where(e => e.Name.Namespace == ns && JpkEuFieldNames.Contains(e.Name.LocalName) && ParseAmount(e.Value) != 0m)
+                    .Select(e => e.Name.LocalName.Substring(2))
+                    .ToHashSet();
+                return EuFieldNumbers.Select(n => new KzmEuField { Number = n, Value = present.Contains(n) ? 1m : 0m }).ToList();
+            }
+            catch (Exception ex) when (ex is XmlException or InvalidDataException or FormatException or OverflowException)
+            {
+                return null;
+            }
         }
 
         private static KzmDeclaration ToDeclaration(Dictionary<string, object> row) => new()
@@ -241,6 +351,7 @@ namespace NexoBridge.Services
             Name = Str(row["Nazwa"]) ?? "",
             IsDraft = Bool(row["WersjaRobocza"]),
             IsCorrection = Bool(row["Korekta"]),
+            TaxpayerId = Int(row["Podatnik_Id"]),
             SendStatus = Int(row["StatusWysylki"]),
             SentAt = DateTimeText(Date(row["DataWysylki"])),
             IssuedAt = DateTimeText(Date(row["DataWystawienia"])),
@@ -249,7 +360,7 @@ namespace NexoBridge.Services
             PeriodTo = DateText(Date(row["Okres_DataKoncowa"])),
         };
 
-        /// <summary>Pola unijne V7M: każde z czterech pól (12, 21, 23, 29) występuje w wyniku najwyżej raz, brakujące pole = 0.
+        /// <summary>Pola VAT-UE (12, 21, 23) występują w wyniku najwyżej raz, brakujące pole = 0.
         /// Wartość to tekst z przecinkiem (np. "1 234,50"); nieczytelna wartość liczy się jako 0.</summary>
         public static List<KzmEuField> BuildEuFields(IEnumerable<(string Number, string Value)> rows)
         {

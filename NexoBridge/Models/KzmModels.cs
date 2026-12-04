@@ -73,10 +73,13 @@ namespace NexoBridge.Models
         [JsonPropertyName("jpkFiles")]
         public List<KzmJpkFile> JpkFiles { get; set; } = new();
 
-        /// <summary>Pola transakcji unijnych z V7M miesiąca (12, 21, 23, 29) albo null, gdy w miesiącu nie ma V7M
-        /// (np. płatnik kwartalny V7K - brak danych miesięcznych).</summary>
+        /// <summary>Pola transakcji do VAT-UE za miesiąc (12, 21, 23) albo null, gdy nie ma danych.</summary>
         [JsonPropertyName("euFields")]
         public List<KzmEuField> EuFields { get; set; }
+
+        /// <summary>Źródło danych miesięcznych: v7m, jpk albo vat8.</summary>
+        [JsonPropertyName("euFieldsSource")]
+        public string EuFieldsSource { get; set; }
 
         /// <summary>Forma opodatkowania i metoda zaliczek aktywnych wspólników (po jednym wpisie na wspólnika).</summary>
         [JsonPropertyName("pitForms")]
@@ -104,6 +107,10 @@ namespace NexoBridge.Models
 
         [JsonPropertyName("isCorrection")]
         public bool IsCorrection { get; set; }
+
+        /// <summary>Id podmiotu podatnika w tej bazie Nexo, zgodne z identyfikatorem w pitForms.</summary>
+        [JsonPropertyName("taxpayerId")]
+        public int? TaxpayerId { get; set; }
 
         /// <summary>StatusWysylki (200 = wysłana z UPO). Zaliczki PIT/CIT i V7M nie mają statusu wysyłki (null albo 0).</summary>
         [JsonPropertyName("sendStatus")]
@@ -143,7 +150,7 @@ namespace NexoBridge.Models
 
     public class KzmEuField
     {
-        /// <summary>Numer pola bez prefiksu: "12", "21", "23", "29".</summary>
+        /// <summary>Numer pola bez prefiksu: "12", "21", "23". WNT z VAT-8 ma kod 23.</summary>
         [JsonPropertyName("number")]
         public string Number { get; set; }
 
@@ -154,6 +161,9 @@ namespace NexoBridge.Models
 
     public class KzmPitForm
     {
+        [JsonPropertyName("taxpayerId")]
+        public int? TaxpayerId { get; set; }
+
         /// <summary>1 liniowy | 2 skala | 3 ryczałt (Wspolnicy / OkresyRozliczenPIT.FormaOpodatkowania).</summary>
         [JsonPropertyName("form")]
         public int Form { get; set; }
