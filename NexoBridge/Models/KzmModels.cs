@@ -60,6 +60,11 @@ namespace NexoBridge.Models
         [JsonPropertyName("vatMethod")]
         public int? VatMethod { get; set; }
 
+        /// <summary>Firmy.MojaFirma_FormaPrawna własnej firmy (wiersz z wartością NOT NULL): 1 = osoba fizyczna (JDG, gospodarstwo rolne),
+        /// 0 = wszystkie pozostałe (spółki, fundacje, stowarzyszenia...) albo null, gdy brak wiersza. Dokładną formę panel odróżnia po nazwie.</summary>
+        [JsonPropertyName("legalFormCode")]
+        public int? LegalFormCode { get; set; }
+
         /// <summary>Deklaracje kończące się w miesiącu (okres do 3 miesięcy): VAT (V7M/V7K), VAT-UE, zaliczki PIT/CIT, kadrowe itd.</summary>
         [JsonPropertyName("declarations")]
         public List<KzmDeclaration> Declarations { get; set; } = new();
@@ -80,6 +85,10 @@ namespace NexoBridge.Models
         /// <summary>Liczba deklaracji CIT (zaliczki CIT, CIT-8E) zakończonych w 12 miesiącach przed miesiącem odczytu.</summary>
         [JsonPropertyName("citDeclarationsPrevious12Months")]
         public int CitDeclarationsPrevious12Months { get; set; }
+
+        /// <summary>Z liczby powyżej: ile to CIT-8E (estoński CIT). Zaliczki zwykłego CIT = różnica.</summary>
+        [JsonPropertyName("cit8eDeclarationsPrevious12Months")]
+        public int Cit8eDeclarationsPrevious12Months { get; set; }
     }
 
     public class KzmDeclaration

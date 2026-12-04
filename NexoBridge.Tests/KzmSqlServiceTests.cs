@@ -65,6 +65,8 @@ namespace NexoBridge.Tests
                 DatabaseName = "Nexo_Firma",
                 Status = KzmStatus.Ok,
                 VatMethod = 4,
+                LegalFormCode = 1,
+                Cit8eDeclarationsPrevious12Months = 3,
                 EuFields = null,
                 Declarations = { new KzmDeclaration { Id = 7, Name = "V7K", IsDraft = true, SentAt = "2026-11-14T10:20:00" } },
                 PitForms = { new KzmPitForm { Form = 3, Quarterly = true } },
@@ -82,6 +84,8 @@ namespace NexoBridge.Tests
             Assert.Equal(3, item.GetProperty("pitForms")[0].GetProperty("form").GetInt32());
             Assert.True(item.GetProperty("pitForms")[0].GetProperty("quarterly").GetBoolean());
             Assert.Equal(0, item.GetProperty("citDeclarationsPrevious12Months").GetInt32());
+            Assert.Equal(3, item.GetProperty("cit8eDeclarationsPrevious12Months").GetInt32());
+            Assert.Equal(1, item.GetProperty("legalFormCode").GetInt32());
         }
     }
 }

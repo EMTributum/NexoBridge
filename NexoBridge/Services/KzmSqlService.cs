@@ -36,7 +36,8 @@ namespace NexoBridge.Services
     ///   JednolitePlikiKontrolne - pliki JPK z DataOd = start (StatusWysylki 200 = UPO; V7M w Deklaracje nie ma wysyłki);
     ///   PolaDeklaracji     - pola 12, 21, 23, 29 V7M miesiąca (transakcje unijne);
     ///   Wspolnicy (Aktywny) + OkresyRozliczenPIT - ostatni okres z Poczatek &lt; end: forma opodatkowania i metoda zaliczek;
-    ///   OkresyRozliczenVAT - Metoda ostatniego okresu (4 = kwartalna - obserwacja 04.12, do potwierdzenia).
+    ///   OkresyRozliczenVAT - Metoda ostatniego okresu (4 = kwartalna - obserwacja 04.12, do potwierdzenia);
+    ///   Firmy              - MojaFirma_FormaPrawna własnej firmy (1 = osoba fizyczna, 0 = pozostałe; obserwacja 04.12 na bazach klientów).
     /// Do logów trafiają wyłącznie baza, liczby i czasy.
     /// </summary>
     public class KzmSqlService
@@ -83,9 +84,16 @@ namespace NexoBridge.Services
                   WHERE w.Aktywny = 1 AND (o.Poczatek IS NULL OR o.Poczatek < @end)) x
             WHERE x.rn = 1";
 
-        // Zaliczki CIT ("Zaliczka miesięczna CIT") i CIT-8E ("Podatek CIT-8E do 20. dnia kolejnego miesiąca") z 12 miesięcy przed M.
+        // Forma prawna własnej firmy: wiersz Firmy z wartością (pozostałe wiersze to kontrahenci z NULL). 1 = osoba fizyczna, 0 = pozostałe.
+        private const string LegalFormSql = @"
+            SELECT TOP 1 MojaFirma_FormaPrawna
+            FROM ModelDanychContainer.Firmy
+            WHERE MojaFirma_FormaPrawna IS NOT NULL";
+
+        // Zaliczki CIT ("Zaliczka miesięczna CIT") i CIT-8E ("Podatek CIT-8E do 20. dnia kolejnego miesiąca") z 12 miesięcy przed M:
+        // wszystkie razem (Cnt) i same CIT-8E (Cnt8E) - panel odróżnia po nich spółki na estońskim CIT.
         private const string CitHistorySql = @"
-            SELECT COUNT(*) AS Cnt
+            SELECT COUNT(*) AS Cnt, COALESCE(SUM(CASE WHEN d.Nazwa LIKE '%CIT-8E%' THEN 1 ELSE 0 END), 0) AS Cnt8E
             FROM ModelDanychContainer.Deklaracje d
             WHERE d.Okres_DataKoncowa >= DATEADD(month, -12, @start) AND d.Okres_DataKoncowa < @start
               AND DATEDIFF(month, d.Okres_DataPoczatkowa, d.Okres_DataKoncowa) <= 2
@@ -170,11 +178,13 @@ namespace NexoBridge.Services
             item.Status = KzmStatus.Failed;
             item.Error = error;
             item.VatMethod = null;
+            item.LegalFormCode = null;
             item.Declarations = new();
             item.JpkFiles = new();
             item.EuFields = null;
             item.PitForms = new();
             item.CitDeclarationsPrevious12Months = 0;
+            item.Cit8eDeclarationsPrevious12Months = 0;
         }
 
         private static async Task FillAsync(SqlConnection connection, DateTime start, KzmClientResult item, CancellationToken cancellationToken)
@@ -188,6 +198,9 @@ namespace NexoBridge.Services
 
             var vat = await QueryAsync(connection, VatSql, period, cancellationToken);
             item.VatMethod = vat.Count > 0 ? Int(vat[0]["Metoda"]) : null;
+
+            var legalForm = await QueryAsync(connection, LegalFormSql, null, cancellationToken);
+            item.LegalFormCode = legalForm.Count > 0 ? Int(legalForm[0]["MojaFirma_FormaPrawna"]) : null;
 
             var declarationRows = await QueryAsync(connection, DeclarationsSql, period, cancellationToken);
             item.Declarations = declarationRows.Select(ToDeclaration).ToList();
@@ -219,6 +232,7 @@ namespace NexoBridge.Services
 
             var cit = await QueryAsync(connection, CitHistorySql, period, cancellationToken);
             item.CitDeclarationsPrevious12Months = cit.Count > 0 ? Int(cit[0]["Cnt"]) ?? 0 : 0;
+            item.Cit8eDeclarationsPrevious12Months = cit.Count > 0 ? Int(cit[0]["Cnt8E"]) ?? 0 : 0;
         }
 
         private static KzmDeclaration ToDeclaration(Dictionary<string, object> row) => new()
