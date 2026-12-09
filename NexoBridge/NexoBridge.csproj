@@ -52,6 +52,13 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <!-- Generowanie e-Faktury (KSeF) waliduje XML schematami z Logistyka\SchemyEFaktur.zip; bez pliku: "Nie znaleziono
+         plików ze schematami" (sprawdzone w NexoBridgeKonsola 09.12.2026). Obok exe, jak Deklaracje/KontrolaSkarbowa. -->
+    <Content Include="NexoDLLs\Logistyka\Schemy*.zip">
+      <Link>Logistyka\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
   <Target Name="PlaceNexoReferencesInRuntimeSubfolder" AfterTargets="ResolveReferences" BeforeTargets="GenerateBuildDependencyFile;CopyFilesToOutputDirectory">
     <ItemGroup>

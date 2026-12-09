@@ -304,6 +304,8 @@ namespace NexoBridge
                 builder.Services.AddSingleton<BillingResultStore>();
                 builder.Services.AddSingleton<InvoiceCreationJobQueue>();
                 builder.Services.AddSingleton<InvoiceCreationResultStore>();
+                builder.Services.AddSingleton<InvoiceDeliveryJobQueue>();
+                builder.Services.AddSingleton<InvoiceDeliveryResultStore>();
                 builder.Services.AddSingleton<BillingClientsJobQueue>();
                 builder.Services.AddSingleton<BillingClientsResultStore>();
                 builder.Services.AddSingleton<PayrollCountsJobQueue>();
@@ -343,6 +345,7 @@ namespace NexoBridge
                 builder.Services.AddHostedService<RcpPollingBackgroundWorker>();
                 builder.Services.AddHostedService<BillingSnapshotBackgroundWorker>();
                 builder.Services.AddHostedService<InvoiceCreationBackgroundWorker>();
+                builder.Services.AddHostedService<InvoiceDeliveryBackgroundWorker>();
                 builder.Services.AddHostedService<BillingClientsBackgroundWorker>();
                 builder.Services.AddHostedService<PayrollCountsBackgroundWorker>();
                 builder.Services.AddHostedService<RawPayrollCountsBackgroundWorker>();
@@ -392,6 +395,7 @@ namespace NexoBridge
                 app.MapRcpImportEndpoints();
                 app.MapLogEndpoints();
                 app.MapBillingEndpoints();
+                app.MapInvoiceDeliveryEndpoints();
                 app.MapPayrollCountsEndpoints();
                 app.MapPayrollGroupsEndpoints();
                 app.MapRawPayrollCountsEndpoints();
