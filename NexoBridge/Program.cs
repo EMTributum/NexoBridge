@@ -328,6 +328,7 @@ namespace NexoBridge
                 builder.Services.AddSingleton<KadryPodstawyZusSqlService>();
                 builder.Services.AddSingleton<KadryPotraceniaSqlService>();
                 builder.Services.AddSingleton<KzmSqlService>();
+                builder.Services.AddSingleton<KadryObecnoscSqlService>();
                 builder.Services.AddSingleton<KadryFirmaSzczegolySqlService>();
                 builder.Services.AddSingleton<SprawozdaniaSqlService>();
                 builder.Services.AddSingleton<KadryEzlaService>();
@@ -407,6 +408,7 @@ namespace NexoBridge
                 app.MapKadryPodstawyZusEndpoints();
                 app.MapKadryPotraceniaEndpoints();
                 app.MapKzmEndpoints();
+                app.MapKadryObecnoscEndpoints();
                 app.MapKadryFirmaSzczegolyEndpoints();
                 app.MapSprawozdaniaEndpoints();
                 app.MapKadryEzlaEndpoints();
