@@ -116,10 +116,18 @@ namespace NexoBridge.Services
                 }
 
                 var cache = new Dictionary<string, VatStatusLookupResult>(StringComparer.OrdinalIgnoreCase);
+                var breaker = new VatCheckCircuitBreaker();
                 var results = new List<VatStatusVerificationResult>();
                 foreach (var record in records)
                 {
-                    results.Add(SprawdzRekord(connector, record, cache));
+                    results.Add(SprawdzRekord(connector, record, cache, breaker));
+                }
+
+                if (breaker.IsOpen)
+                {
+                    _logger.LogWarning("[VAT STATUS AUDYT PRZERWANY] Okres={Okres:yyyy-MM}; Biała Lista VAT nie odpowiada - pominięto pozostałe sprawdzenia (ponowna próba za {Cooldown} min).",
+                        dataRozliczenia,
+                        VatCheckCircuitBreaker.CooldownMinutes);
                 }
 
                 int ok = results.Count(r => r.VerificationOk && r.ActiveVatPayer == true);
@@ -153,7 +161,8 @@ namespace NexoBridge.Services
         private VatStatusVerificationResult SprawdzRekord(
             IBialaListaPodatnikowConnector connector,
             VatStatusVerificationRecord record,
-            Dictionary<string, VatStatusLookupResult> cache)
+            Dictionary<string, VatStatusLookupResult> cache,
+            VatCheckCircuitBreaker breaker)
         {
             if (string.IsNullOrWhiteSpace(record.CounterpartyNip))
             {
@@ -168,8 +177,16 @@ namespace NexoBridge.Services
             string cacheKey = $"{record.CounterpartyNip}|{record.VerificationDate:yyyy-MM-dd}";
             if (!cache.TryGetValue(cacheKey, out VatStatusLookupResult lookup))
             {
-                lookup = SprawdzNip(connector, record.CounterpartyNip, record.VerificationDate);
-                cache[cacheKey] = lookup;
+                if (breaker.IsOpen)
+                {
+                    // Bez zapisu w cache - to nie wynik sprawdzenia, tylko pominięcie.
+                    lookup = VatStatusLookupResult.Failed("Biała Lista VAT (serwis MF) nie odpowiada - pominięto sprawdzenie. Sprawdź status kontrahenta ręcznie albo uruchom audyt później.");
+                }
+                else
+                {
+                    lookup = SprawdzNip(connector, record.CounterpartyNip, record.VerificationDate, breaker);
+                    cache[cacheKey] = lookup;
+                }
             }
 
             return new VatStatusVerificationResult
@@ -185,7 +202,7 @@ namespace NexoBridge.Services
             };
         }
 
-        private VatStatusLookupResult SprawdzNip(IBialaListaPodatnikowConnector connector, string nip, DateTime date)
+        private VatStatusLookupResult SprawdzNip(IBialaListaPodatnikowConnector connector, string nip, DateTime date, VatCheckCircuitBreaker breaker)
         {
             try
             {
@@ -214,6 +231,7 @@ namespace NexoBridge.Services
                     message = $"Kontrahent nie jest czynnym podatnikiem VAT na dzień {date:yyyy-MM-dd}. StatusVAT={statusVat ?? "brak"}.";
                 }
 
+                breaker.RecordSuccess();
                 _logger.LogDebug("[VAT STATUS SPRAWDZENIE] NIP={Nip}; data={Date:yyyy-MM-dd}; ok={Ok}; czynny={Active}; status={Status}; checkId={CheckId}; msg={Msg}",
                     nip,
                     date,
@@ -235,6 +253,7 @@ namespace NexoBridge.Services
             {
                 string message = $"Wyjątek podczas sprawdzania statusu VAT: {ex.GetBaseException().Message}";
                 _logger.LogWarning(ex, "[VAT STATUS SPRAWDZENIE BŁĄD] NIP={Nip}; data={Date:yyyy-MM-dd}; {Message}", nip, date, message);
+                breaker.RecordFailure();
                 return VatStatusLookupResult.Failed(message);
             }
         }
