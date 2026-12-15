@@ -4,8 +4,11 @@
     <OutputType>Exe</OutputType>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <nexoSdkBinPath>C:\Users\tomasz.bloch\SDKnexo\nexoSDK_58.0.2.8985\Bin\</nexoSdkBinPath>
-    <nexoSdkNarzedziaPath>C:\Users\tomasz.bloch\SDKnexo\nexoSDK_58.0.2.8985\Narzedzia\</nexoSdkNarzedziaPath>
+    <!-- Folder nexo SDK (z podfolderami Bin i Narzedzia) jest opcjonalny: zmienna środowiskowa NEXO_SDK_DIR albo
+         dotnet build -p:NexoSdkDir=... Bez niego pliki uruchomieniowe kopiują się z NexoDLLs, a pakiet nexo nie powstaje. -->
+    <NexoSdkDir Condition="'$(NexoSdkDir)' == ''">$(NEXO_SDK_DIR)</NexoSdkDir>
+    <nexoSdkBinPath Condition="'$(NexoSdkDir)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NexoSdkDir)'))Bin\</nexoSdkBinPath>
+    <nexoSdkNarzedziaPath Condition="'$(NexoSdkDir)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NexoSdkDir)'))Narzedzia\</nexoSdkNarzedziaPath>
     <NexoRuntimeSubdirectory>NexoDLLs\</NexoRuntimeSubdirectory>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
