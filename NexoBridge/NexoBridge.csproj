@@ -31,17 +31,22 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <None Update=".env">
+    <!-- .env i pliki danych, które most sam zmienia (mapowanie pracowników RCP, stan importu RCP), tylko do uruchamiania
+         mostu na tym komputerze (Debug). Serwer ma własne w C:\EMTApp - bin\Release (paczka do skopiowania) ich nie zawiera,
+         żeby kopiowanie nie nadpisało serwerowych. -->
+    <None Update=".env" Condition="'$(Configuration)' == 'Debug'">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </None>
-    <None Update="employee-mappings.json">
+    <!-- Pliki .json Sdk.Web traktuje jako Content kopiowany do wyjścia - stąd jawne Never poza Debug. -->
+    <Content Update="employee-mappings.json;rcp-import-state.json" Condition="'$(Configuration)' == 'Debug'">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </None>
-    <None Update="rcp-import-state.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </None>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+    <Content Update="employee-mappings.json;rcp-import-state.json" Condition="'$(Configuration)' != 'Debug'">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
     <Content Include="NexoDLLs\Deklaracje\Schemy*.zip">
       <Link>Deklaracje\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -98,6 +103,22 @@
   </Target>
   <Target Name="CopySledzSchemaToPublish" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
     <Copy SourceFiles="$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd" DestinationFolder="$(PublishDir)Schemas" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\NexoDLLs\Schemas\Sledz.xsd')" />
+  </Target>
+  <!-- bin\Release = gotowa paczka do skopiowania do C:\EMTApp na serwerze. Budowanie Release zaczyna od pustego folderu
+       (wcześniej zostawały w nim stare pliki - np. kopie bibliotek nexo z sierpnia - i trafiały na serwer), a kończy
+       sprawdzeniem kompletu, spisem kontrolnym i skryptem wdrożenia (scripts\przygotuj-paczke.ps1). Tylko dla
+       domyślnego bin\Release - budowanie z innym folderem wyjściowym (-o) niczego nie czyści. -->
+  <Target Name="UstalPaczkeRelease">
+    <PropertyGroup>
+      <JestPaczkaRelease Condition="'$(Configuration)' == 'Release' And '$([System.IO.Path]::GetFullPath($(OutDir)))' == '$(MSBuildProjectDirectory)\bin\Release\'">true</JestPaczkaRelease>
+    </PropertyGroup>
+  </Target>
+  <Target Name="WyczyscPaczkeRelease" BeforeTargets="BeforeBuild" DependsOnTargets="UstalPaczkeRelease">
+    <RemoveDir Directories="$(MSBuildProjectDirectory)\bin\Release" Condition="'$(JestPaczkaRelease)' == 'true'" />
+    <Message Importance="high" Text="Wyczyszczono bin\Release - paczka buduje się od zera." Condition="'$(JestPaczkaRelease)' == 'true'" />
+  </Target>
+  <Target Name="PrzygotujPaczkeRelease" AfterTargets="Build" DependsOnTargets="UstalPaczkeRelease">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\przygotuj-paczke.ps1&quot; -Folder &quot;$(MSBuildProjectDirectory)\bin\Release&quot;" Condition="'$(JestPaczkaRelease)' == 'true'" />
   </Target>
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     <PropertyGroup>
