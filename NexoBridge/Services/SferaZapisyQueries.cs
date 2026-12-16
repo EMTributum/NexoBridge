@@ -69,6 +69,51 @@ namespace NexoBridge.Services
             }
         }
 
+        /// <summary>Zapisy z jednego miesiąca (miesiąc zapisu - BackfillService.ResolveMonth), filtr w SQL: VAT po
+        /// PreviewMinimalnyMiesiacNaliczenia, KPiR/EP/dekret po DataZapisu. Sprawdzone w NexoBridgeKonsola
+        /// --ksef-miesiac-test (różnica względem odczytu całego roku z liczeniem miesiąca w pamięci: 0).</summary>
+        public static List<object> ZapisyZMiesiaca(object manager, string entityType, int year, int month)
+        {
+            if (manager == null || !SferaReflectionHelpers.TryReadPropertyPath(manager, "Dane", out object dane) || dane == null)
+            {
+                return null;
+            }
+
+            object zapytanie = dane.GetType().GetMethod("Wszystkie", new[] { typeof(string[]) })
+                ?.Invoke(dane, new object[] { Array.Empty<string>() });
+            var od = new DateTime(year, month, 1);
+            var doWylacznie = od.AddMonths(1);
+
+            switch ((entityType ?? string.Empty).ToUpperInvariant())
+            {
+                case "KPIR":
+                    return (zapytanie as IQueryable<ZapisWKPiR>)?
+                        .Where(z => z.DataZapisu >= od && z.DataZapisu < doWylacznie)
+                        .ToList().Cast<object>().ToList();
+                case "EP":
+                    return (zapytanie as IQueryable<ZapisWEP>)?
+                        .Where(z => z.DataZapisu >= od && z.DataZapisu < doWylacznie)
+                        .ToList().Cast<object>().ToList();
+                case "VAT":
+                    return (zapytanie as IQueryable<ZapisWEwidencjiVAT>)?
+                        .Where(z => z.PreviewMinimalnyMiesiacNaliczenia >= od && z.PreviewMinimalnyMiesiacNaliczenia < doWylacznie)
+                        .ToList().Cast<object>().ToList();
+                case "DK":
+                    // To samo zawężenie do faktur co w ZapisyZRoku.
+                    return (zapytanie as IQueryable<DokumentKsiegowy>)?
+                        .Where(d => d.DataZapisu >= od && d.DataZapisu < doWylacznie)
+                        .Where(d => d.ZapisWEwidencjiVAT != null
+                            || (d.DokumentDoKsiegowania != null
+                                && (d.DokumentDoKsiegowania.TypDokumentuDoKsiegowania.RodzajDokumentuDoKsiegowania == RodzajFakturaZakupu
+                                    || d.DokumentDoKsiegowania.TypDokumentuDoKsiegowania.RodzajDokumentuDoKsiegowania == RodzajKorektaFakturyZakupu))
+                            || (d.DokumentDoKsiegowania == null
+                                && (d.RejestrKsiegowy.Symbol.StartsWith("RK") || d.RejestrKsiegowy.Symbol.StartsWith("FZ"))))
+                        .ToList().Cast<object>().ToList();
+                default:
+                    return null;
+            }
+        }
+
         /// <summary>Pojedynczy zapis po Id NOWYM zapytaniem (odczyt kontrolny wprost z bazy). Null, gdy go nie ma
         /// albo Dane.Wszystkie(String[]) nie dało oczekiwanego IQueryable.</summary>
         public static object ZapisPoId(object manager, string entityType, int id)

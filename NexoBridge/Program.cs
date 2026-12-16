@@ -965,7 +965,7 @@ namespace NexoBridge
                             Product = request.Product
                         };
 
-                        response.Rows = service.EnumerateOneClient(silnik.Sfera, client, produkt, request.Year, request.IncludeLinked, out int skippedAlreadyLinked, request.IncludeKsef);
+                        response.Rows = service.EnumerateOneClient(silnik.Sfera, client, produkt, request.Year, request.IncludeLinked, out int skippedAlreadyLinked, request.IncludeKsef, request.Month);
                         response.SkippedAlreadyLinked = skippedAlreadyLinked;
                     }
                 }

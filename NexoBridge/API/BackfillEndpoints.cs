@@ -29,10 +29,16 @@ namespace NexoBridge.API
                     return Results.BadRequest("Brak danych logowania albo listy klientów.");
                 }
 
-                if (job.Year <= 0)
+                if (job.Year < 2000 || job.Year > 2100)
                 {
                     Log.Warning("Odrzucono zlecenie enumeracji backfillu - nieprawidłowy rok {Year}.", job.Year);
                     return Results.BadRequest("Nieprawidłowy rok.");
+                }
+
+                if (job.Month.HasValue && (job.Month.Value < 1 || job.Month.Value > 12))
+                {
+                    Log.Warning("Odrzucono zlecenie enumeracji backfillu - nieprawidłowy miesiąc {Month}.", job.Month);
+                    return Results.BadRequest("Nieprawidłowy miesiąc.");
                 }
 
                 EnsureJobId(job);

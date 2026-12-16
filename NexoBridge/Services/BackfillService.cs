@@ -135,7 +135,7 @@ namespace NexoBridge.Services
 
         public async Task<BackfillEnumerateReport> EnumerateAsync(BackfillEnumerateJob job, Action<int, string> raportujPostep, CancellationToken cancellationToken)
         {
-            var report = new BackfillEnumerateReport { JobId = job.JobId, LinkedIncluded = job.IncludeLinked, KsefIncluded = job.IncludeKsef };
+            var report = new BackfillEnumerateReport { JobId = job.JobId, LinkedIncluded = job.IncludeLinked, KsefIncluded = job.IncludeKsef, MonthIncluded = true };
             int total = Math.Max(1, job.Clients.Count);
 
             for (int i = 0; i < job.Clients.Count; i++)
@@ -152,7 +152,7 @@ namespace NexoBridge.Services
 
                 ProductId produkt = ResolveProduct(client.Product);
                 (List<BackfillManifestRow> rows, int skippedAlreadyLinked, string error) = await EnumerateOneClientInChildProcessAsync(
-                    job.Username, job.Password, client, produkt, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef);
+                    job.Username, job.Password, client, produkt, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef, job.Month);
 
                 if (error != null && error.Contains(ZlyProduktKomunikat, StringComparison.OrdinalIgnoreCase))
                 {
@@ -161,7 +161,7 @@ namespace NexoBridge.Services
                     _logger.LogWarning("[BACKFILL ENUMERATE] Klient {Nip} ({Database}): logowanie jako {Produkt} odrzucone - ponawiam jako {Drugi}.",
                         client.Nip, client.DatabaseName, produkt, drugi);
                     (rows, skippedAlreadyLinked, error) = await EnumerateOneClientInChildProcessAsync(
-                        job.Username, job.Password, client, drugi, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef);
+                        job.Username, job.Password, client, drugi, job.Year, job.IncludeLinked, cancellationToken, job.IncludeKsef, job.Month);
                 }
 
                 if (error != null)
@@ -234,7 +234,7 @@ namespace NexoBridge.Services
 
         // ================== PRACA W IZOLOWANYM PROCESIE POTOMNYM (wołane z Program.cs) ==================
 
-        public List<BackfillManifestRow> EnumerateOneClient(Uchwyt sfera, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, out int skippedAlreadyLinked, bool includeKsef = false)
+        public List<BackfillManifestRow> EnumerateOneClient(Uchwyt sfera, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, out int skippedAlreadyLinked, bool includeKsef = false, int? month = null)
         {
             // Numery KSeF: jak includeLinked wszystkie zapisy (także z linkiem) wracają do Klasyfikatora, ale brak listy
             // linków nie jest tu błędem - link służy tylko jako dodatkowa wskazówka dopasowania faktury.
@@ -270,21 +270,21 @@ namespace NexoBridge.Services
                 string entityType = EntityTypeByInterface[interfaceName];
                 Dictionary<int, List<NexoCommentReader.CommentInfo>> podpiete = linki?.ForEntityType(entityType);
 
-                foreach (object entity in ReadRecordsFromYear(manager, entityType, year, client.DatabaseName))
+                foreach (object entity in ReadRecords(manager, entityType, year, month, client.DatabaseName))
                 {
                     int? id = SferaReflectionHelpers.ReadIntCandidate(entity, "Id");
                     List<NexoCommentReader.CommentInfo> istniejace = null;
                     bool maLink = podpiete != null && id.HasValue && podpiete.TryGetValue(id.Value, out istniejace);
                     if (maLink && !wszystkieZapisy)
                     {
-                        if (CzyZRoku(entity, year))
+                        if (CzyZOkresu(entity, entityType, year, month))
                         {
                             skippedAlreadyLinked++;
                         }
                         continue;
                     }
 
-                    BackfillManifestRow row = BuildRow(client, entityType, entity, year);
+                    BackfillManifestRow row = BuildRow(client, entityType, entity, year, month);
                     if (row == null)
                     {
                         continue;
@@ -320,18 +320,25 @@ namespace NexoBridge.Services
             return string.IsNullOrWhiteSpace(numer) ? null : numer.Trim();
         }
 
-        // Ten sam filtr roku co w BuildRow - żeby licznik pominiętych obejmował tylko zapisy z backfillowanego roku.
-        private static bool CzyZRoku(object entity, int year)
+        // Ten sam filtr okresu co w BuildRow - żeby licznik pominiętych obejmował tylko zapisy z backfillowanego okresu.
+        private static bool CzyZOkresu(object entity, string entityType, int year, int? month)
         {
+            if (month.HasValue)
+            {
+                return ResolveMonth(entity, entityType) == new DateTime(year, month.Value, 1);
+            }
+
             int? recordYear = ResolveYear(entity);
             return !recordYear.HasValue || recordYear.Value == year;
         }
 
-        private IEnumerable<object> ReadRecordsFromYear(object manager, string entityType, int year, string dbLabel)
+        private IEnumerable<object> ReadRecords(object manager, string entityType, int year, int? month, string dbLabel)
         {
             try
             {
-                List<object> zRoku = SferaZapisyQueries.ZapisyZRoku(manager, entityType, year);
+                List<object> zRoku = month.HasValue
+                    ? SferaZapisyQueries.ZapisyZMiesiaca(manager, entityType, year, month.Value)
+                    : SferaZapisyQueries.ZapisyZRoku(manager, entityType, year);
                 if (zRoku != null)
                 {
                     return zRoku;
@@ -634,7 +641,7 @@ namespace NexoBridge.Services
         // ================== SPAWNOWANIE PROCESÓW POTOMNYCH (analogiczne do PayrollCountsService) ==================
 
         private async Task<(List<BackfillManifestRow> Rows, int SkippedAlreadyLinked, string Error)> EnumerateOneClientInChildProcessAsync(
-            string username, string password, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, CancellationToken cancellationToken, bool includeKsef = false)
+            string username, string password, BackfillClientRef client, ProductId produkt, int year, bool includeLinked, CancellationToken cancellationToken, bool includeKsef = false, int? month = null)
         {
             var request = new BackfillEnumerateClientWorkerRequest
             {
@@ -646,6 +653,7 @@ namespace NexoBridge.Services
                 Year = year,
                 IncludeLinked = includeLinked,
                 IncludeKsef = includeKsef,
+                Month = month,
                 Product = produkt.ToString()
             };
 
@@ -984,10 +992,20 @@ namespace NexoBridge.Services
 
         // Bez PDF-u z biblioteki załączników: plik do podglądu Klasyfikator bierze wyłącznie ze Scanye (PDF z
         // Rachmistrza zapisany pod UUID dopasowanej faktury ukrywał błędne dopasowania i ważył cały raport).
-        private static BackfillManifestRow BuildRow(BackfillClientRef client, string entityType, object entity, int year)
+        private static BackfillManifestRow BuildRow(BackfillClientRef client, string entityType, object entity, int year, int? month = null)
         {
             int? recordYear = ResolveYear(entity);
-            if (recordYear.HasValue && recordYear.Value != year)
+            DateTime? recordMonth = ResolveMonth(entity, entityType);
+            if (month.HasValue)
+            {
+                // Tryb miesiąca: o przynależności decyduje miesiąc zapisu (zapis z grudnia może należeć do stycznia),
+                // a nie rok z daty zdarzenia.
+                if (recordMonth != new DateTime(year, month.Value, 1))
+                {
+                    return null;
+                }
+            }
+            else if (recordYear.HasValue && recordYear.Value != year)
             {
                 return null;
             }
@@ -1008,7 +1026,8 @@ namespace NexoBridge.Services
                 VendorNip = SferaReflectionHelpers.ReadStringCandidate(entity, NipPaths),
                 NumerDokumentu = numer,
                 NumerKandydaci = kandydaci,
-                RecordYear = recordYear
+                RecordYear = recordYear,
+                RecordMonth = recordMonth?.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture)
             };
         }
 
@@ -1109,6 +1128,28 @@ namespace NexoBridge.Services
         }
 
         private static readonly HashSet<string> NumberPrefixesKeptWithNumber = new(StringComparer.OrdinalIgnoreCase) { "RF" };
+
+        // Miesiąc zapisu = miesiąc, który księgowa rozlicza (sprawdzone w NexoBridgeKonsola --ksef-miesiac-test i SQL-em
+        // na bazach klientów): VAT - PreviewMinimalnyMiesiacNaliczenia (miesiąc rozliczenia VAT; zakupy otrzymane w
+        // następnym miesiącu trafiają do niego); KPiR/EP/dekret - DataZapisu (data księgowania; zgadza się z miesiącem VAT
+        // tej samej faktury, w przeciwieństwie do daty zdarzenia/dowodu). Gdy pola brak - daty dokumentu jako zapas.
+        private static readonly string[] MonthPathsVat = { "PreviewMinimalnyMiesiacNaliczenia", "DataSprzedazyOtrzymania", "DataWystawienia" };
+        private static readonly string[] MonthPathsOther = { "DataZapisu", "DataZdarzenia", "DataDowodu" };
+
+        internal static DateTime? ResolveMonth(object entity, string entityType)
+        {
+            string[] paths = string.Equals(entityType, "VAT", StringComparison.OrdinalIgnoreCase) ? MonthPathsVat : MonthPathsOther;
+            foreach (string path in paths)
+            {
+                // default(DateTime) (rok 1) to „brak daty”, nie miesiąc zapisu - przechodzimy na kolejne pole zapasowe.
+                if (SferaReflectionHelpers.TryReadPropertyPath(entity, path, out object value) && value is DateTime dt && dt.Year > 1)
+                {
+                    return new DateTime(dt.Year, dt.Month, 1);
+                }
+            }
+
+            return null;
+        }
 
         private static int? ResolveYear(object entity)
         {

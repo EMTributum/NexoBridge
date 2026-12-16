@@ -20,6 +20,7 @@ namespace NexoBridge.Models
         public int Year { get; set; }
         public bool IncludeLinked { get; set; }
         public bool IncludeKsef { get; set; }
+        public int? Month { get; set; }
         public string Product { get; set; }
     }
 

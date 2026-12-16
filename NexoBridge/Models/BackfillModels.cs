@@ -24,6 +24,9 @@ namespace NexoBridge.Models
         // Uzupełnianie numerów KSeF: zapisy wracają z obecnym NumerKsef (także te z linkiem, jak przy IncludeLinked),
         // a Rewizor oddaje dekrety (DK) i zapisy VAT. Linków backfillu to nie dotyczy.
         public bool IncludeKsef { get; set; }
+        // Opcjonalnie (1-12): tylko zapisy z tego miesiąca roku Year (miesiąc zapisu, patrz BackfillService.ResolveMonth).
+        // Bez wartości - cały rok jak dotąd.
+        public int? Month { get; set; }
         public List<BackfillClientRef> Clients { get; set; } = new List<BackfillClientRef>();
     }
 
@@ -46,6 +49,8 @@ namespace NexoBridge.Models
         public List<BackfillExistingLink> ExistingLinks { get; set; } = new List<BackfillExistingLink>();
         // Tylko przy IncludeKsef: numer KSeF zapisany teraz na zapisie księgowym (null = pusto).
         public string NumerKsef { get; set; }
+        // Miesiąc zapisu ("RRRR-MM"): VAT - miesiąc rozliczenia VAT, KPiR/EP/dekret - miesiąc księgowania. Null = nieustalony.
+        public string RecordMonth { get; set; }
     }
 
     public class BackfillExistingLink
@@ -72,6 +77,8 @@ namespace NexoBridge.Models
         public bool LinkedIncluded { get; set; }
         // Potwierdzenie obsługi IncludeKsef (starsza wersja zwracałaby wiersze bez NumerKsef i wszystkie wyglądałyby na puste).
         public bool KsefIncluded { get; set; }
+        // Potwierdzenie obsługi parametru Month (starsza wersja zignorowałaby go i oddała cały rok).
+        public bool MonthIncluded { get; set; }
     }
 
     public class BackfillCommentRow
