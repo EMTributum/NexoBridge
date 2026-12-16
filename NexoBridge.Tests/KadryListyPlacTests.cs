@@ -352,5 +352,23 @@ namespace NexoBridge.Tests
             Assert.Null(KadryListyPlacService.ExtractBetweenMarkers("bez znaczników", "<<", ">>"));
             Assert.Null(KadryListyPlacService.ExtractBetweenMarkers("<<niedomkniete", "<<", ">>"));
         }
+
+        [Fact]
+        public void WorkerRequest_KeepsManualScheduleOverride()
+        {
+            var request = KadryListyPlacService.BuildWorkerRequest(new KadryListyPlacJob
+            {
+                Username = "robot",
+                Password = "secret",
+                DatabaseName = "Nexo_FIRMA",
+                PeriodYear = 2026,
+                PeriodMonth = 12,
+                IgnoreCalculationSchedule = true,
+            });
+
+            Assert.True(request.IgnoreCalculationSchedule);
+            Assert.Equal(2026, request.PeriodYear);
+            Assert.Equal(12, request.PeriodMonth);
+        }
     }
 }

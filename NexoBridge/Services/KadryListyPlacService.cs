@@ -30,14 +30,7 @@ namespace NexoBridge.Services
 
         public async Task<KadryListyPlacResult> NaliczAsync(KadryListyPlacJob job, CancellationToken cancellationToken)
         {
-            var request = new KadryListyPlacWorkerRequest
-            {
-                Username = job.Username,
-                Password = job.Password,
-                DatabaseName = job.DatabaseName,
-                PeriodYear = job.PeriodYear,
-                PeriodMonth = job.PeriodMonth,
-            };
+            KadryListyPlacWorkerRequest request = BuildWorkerRequest(job);
 
             KadryListyPlacResult result = await RunWorkerAsync(request, cancellationToken);
             result.JobId = job.JobId;
@@ -45,12 +38,26 @@ namespace NexoBridge.Services
             return result;
         }
 
+        internal static KadryListyPlacWorkerRequest BuildWorkerRequest(KadryListyPlacJob job)
+        {
+            return new KadryListyPlacWorkerRequest
+            {
+                Username = job.Username,
+                Password = job.Password,
+                DatabaseName = job.DatabaseName,
+                PeriodYear = job.PeriodYear,
+                PeriodMonth = job.PeriodMonth,
+                IgnoreCalculationSchedule = job.IgnoreCalculationSchedule,
+            };
+        }
+
         private static KadryListyPlacResult Failed(string code, string message)
             => new KadryListyPlacResult { Status = KadryListyPlacStatus.Failed, ErrorCode = code, Message = message };
 
         private async Task<KadryListyPlacResult> RunWorkerAsync(KadryListyPlacWorkerRequest request, CancellationToken cancellationToken)
         {
-            string context = $"baza: {request.DatabaseName}, okres: {request.PeriodYear}-{request.PeriodMonth:00}";
+            string context = $"baza: {request.DatabaseName}, okres: {request.PeriodYear}-{request.PeriodMonth:00}, " +
+                $"terminy umów: {(request.IgnoreCalculationSchedule ? "pominięte ręcznie" : "zachowane")}";
             try
             {
                 (string fileName, string argsPrefix) = ResolveSelfLaunchCommand();

@@ -20,7 +20,8 @@ namespace NexoBridge.Services
     /// </summary>
     internal static class KadryListyPlacExtractor
     {
-        public static KadryListyPlacOutcome Run(Uchwyt sfera, int year, int month, KadryListyPlacCollector collector, List<string> warnings)
+        public static KadryListyPlacOutcome Run(Uchwyt sfera, int year, int month, bool ignoreCalculationSchedule,
+            KadryListyPlacCollector collector, List<string> warnings)
         {
             var outcome = new KadryListyPlacOutcome();
             IMenadzerNaliczaniaWynagrodzen manager = UchwytRozszerzenia.MenadzerNaliczaniaWynagrodzen(sfera);
@@ -29,6 +30,12 @@ namespace NexoBridge.Services
                 manager.Inicjalizuj();
                 manager.SposobNaliczenia = SposobNaliczeniaWynagrodzenia.Automat;
                 manager.Miesiac = new DateTime(year, month, 1);
+                if (ignoreCalculationSchedule)
+                {
+                    // Dla ręcznego polecenia kadrowej symulujemy ostatni dzień miesiąca. Dzięki temu kreator uwzględnia umowy,
+                    // których „przesunięcie naliczenia” przypada później niż dzisiejsza data. Automat zostawia bieżącą datę.
+                    manager.DataOdniesienia = new DateTime(year, month, 1).AddMonths(1).AddDays(-1);
+                }
 
                 outcome.DataComplete = manager.DaneKompletne;
                 CollectErrors(manager, warnings);

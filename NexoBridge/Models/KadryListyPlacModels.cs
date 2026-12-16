@@ -15,6 +15,8 @@ namespace NexoBridge.Models
         public string DatabaseName { get; set; }
         public int PeriodYear { get; set; }
         public int PeriodMonth { get; set; }
+        /// <summary>Ręczne polecenie użytkownika: nalicz wybrany miesiąc teraz, niezależnie od terminu naliczenia umowy w Nexo.</summary>
+        public bool IgnoreCalculationSchedule { get; set; }
     }
 
     /// <summary>Kontrakt JSON dla procesu potomnego "NexoBridge.exe --listy-plac-client-worker" (stdin).</summary>
@@ -25,6 +27,7 @@ namespace NexoBridge.Models
         public string DatabaseName { get; set; }
         public int PeriodYear { get; set; }
         public int PeriodMonth { get; set; }
+        public bool IgnoreCalculationSchedule { get; set; }
     }
 
     /// <summary>Stałe wyniku naliczania - kody, po których klasyfikator wybiera komunikat dla użytkownika.</summary>

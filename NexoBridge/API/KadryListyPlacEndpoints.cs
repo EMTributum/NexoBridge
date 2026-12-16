@@ -10,7 +10,8 @@ namespace NexoBridge.API
 {
     /// <summary>
     /// Naliczanie list płac i rachunków jednej firmy za miesiąc (kreator "Naliczanie wynagrodzeń" w Gratyfikancie) - ZAPIS w bazie klienta:
-    ///   POST /api/kadry/listy-plac/nalicz           - {databaseName, username, password, periodYear, periodMonth} -> 202 {jobId}
+    ///   POST /api/kadry/listy-plac/nalicz           - {databaseName, username, password, periodYear, periodMonth,
+    ///                                                  ignoreCalculationSchedule} -> 202 {jobId}
     ///   GET  /api/kadry/listy-plac/nalicz/{jobId}   - 200 wynik / 202 trwa / 404 nieznane zlecenie
     /// Wymaga skonfigurowanego NEXO_BRIDGE_API_KEY (bez niego 503) - endpoint zapisuje dane, a wynik zawiera nazwiska.
     /// Ta sama firma i ten sam miesiąc nie mają dwóch naliczań naraz (409). Listy nigdy nie są zatwierdzane.
@@ -59,8 +60,10 @@ namespace NexoBridge.API
                 }
 
                 await queue.QueueJobAsync(job);
-                Log.Information("Zlecenie naliczania list płac {JobId} dodane do kolejki (baza: {Database}, okres: {Year}-{Month:00})",
-                    job.JobId, job.DatabaseName, job.PeriodYear, job.PeriodMonth);
+                Log.Information(
+                    "Zlecenie naliczania list płac {JobId} dodane do kolejki (baza: {Database}, okres: {Year}-{Month:00}, terminy umów: {ScheduleMode})",
+                    job.JobId, job.DatabaseName, job.PeriodYear, job.PeriodMonth,
+                    job.IgnoreCalculationSchedule ? "pominięte ręcznie" : "zachowane");
 
                 return Results.Accepted(value: new { JobId = job.JobId, Message = "Zlecenie naliczania list płac dodane do kolejki." });
             });

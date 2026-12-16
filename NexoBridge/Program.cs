@@ -819,7 +819,8 @@ namespace NexoBridge
                         $"Nie udało się zalogować do Sfery nexo (Gratyfikant): {KadryListyPlacLogic.Truncate(ex.GetBaseException().Message, 300)}");
                 }
 
-                outcome = KadryListyPlacExtractor.Run(silnik.Sfera, request.PeriodYear, request.PeriodMonth, collector, warnings);
+                outcome = KadryListyPlacExtractor.Run(
+                    silnik.Sfera, request.PeriodYear, request.PeriodMonth, request.IgnoreCalculationSchedule, collector, warnings);
             }
             finally
             {
