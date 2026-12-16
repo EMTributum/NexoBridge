@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Threading;
 using DotNetEnv;
 using InsERT.Moria.OperacjeZewnetrzne;
 using InsERT.Mox.Product;
@@ -129,6 +130,16 @@ namespace NexoBridge
                 LoadEnvironment();
                 RegisterNexoRuntimeResolvers();
                 Environment.Exit(RunKadryListyPlacWorker());
+                return;
+            }
+
+            // Tryb procesu potomnego doręczenia faktur automatu (KSeF + mail) - patrz InvoiceDeliveryProcess.cs (koordynator
+            // wysyłki e-Faktur w nexo psuje się po pierwszej zamkniętej sesji w procesie). Ten sam powód wczesnej, samotnej gałęzi.
+            if (args.Length > 0 && string.Equals(args[0], InvoiceDeliveryWorkerProtocol.WorkerFlag, StringComparison.Ordinal))
+            {
+                LoadEnvironment();
+                RegisterNexoRuntimeResolvers();
+                Environment.Exit(RunInvoiceDeliveryWorker());
                 return;
             }
 
@@ -698,6 +709,63 @@ namespace NexoBridge
                 Console.Error.WriteLine($"[listy-plac-client-worker] Krytyczny błąd: {ex}");
                 return 1;
             }
+        }
+
+        /// <summary>Proces potomny doręczenia faktur automatu (KSeF + mail) - jedno zlecenie, jedna sesja Subiekta. Praca idzie
+        /// na wątku STA (wydruk PDF przez Stimulsoft/WPF). Postęp i wynik na stdout, logi na stderr (InvoiceDeliveryWorkerProtocol).</summary>
+        private static int RunInvoiceDeliveryWorker()
+        {
+            try
+            {
+                string inputJson = Console.In.ReadToEnd();
+                InvoiceDeliveryJob job = JsonSerializer.Deserialize<InvoiceDeliveryJob>(inputJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                InvoiceDeliveryReport report = null;
+                Exception error = null;
+                var watek = new Thread(() =>
+                {
+                    try
+                    {
+                        report = RunInvoiceDelivery(job);
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                    }
+                })
+                {
+                    Name = "NexoBridge-InvoiceDelivery-STA",
+                };
+                watek.SetApartmentState(ApartmentState.STA);
+                watek.Start();
+                watek.Join();
+
+                if (error != null)
+                {
+                    Console.Error.WriteLine(InvoiceDeliveryWorkerProtocol.LogLine(LogLevel.Error, $"[DORĘCZENIE] Zlecenie {job?.JobId} nie powiodło się: {error}"));
+                    return 1;
+                }
+
+                Console.Out.WriteLine(InvoiceDeliveryWorkerProtocol.ResultLine(report));
+                Console.Out.Flush();
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[invoice-delivery-worker] Krytyczny błąd: {ex}");
+                return 1;
+            }
+        }
+
+        private static InvoiceDeliveryReport RunInvoiceDelivery(InvoiceDeliveryJob job)
+        {
+            void Postep(int procent, string wiadomosc) => Console.Out.WriteLine(InvoiceDeliveryWorkerProtocol.ProgressLine(procent, wiadomosc));
+
+            Postep(3, "Logowanie do Subiekta...");
+            using var silnik = new SferaEngine();
+            silnik.Uruchom(job.Username, job.Password, job.DatabaseName, ProductId.Subiekt);
+            var service = new InvoiceDeliveryService(silnik.Sfera, new InvoiceDeliveryWorkerLogger<InvoiceDeliveryService>());
+            return service.Dorecz(job, Postep, CancellationToken.None);
         }
 
         private static KadryListyPlacResult RunKadryListyPlac(KadryListyPlacWorkerRequest request)

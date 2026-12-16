@@ -1,4 +1,3 @@
-using InsERT.Mox.Product;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NexoBridge.Infrastructure;
@@ -11,16 +10,16 @@ using System.Threading.Tasks;
 namespace NexoBridge.Workers
 {
     /// <summary>
-    /// Doręczenie faktur automatu (KSeF + mail) - w procesie, w sesji Subiektu, pod tym samym SferaSessionGate co
-    /// tworzenie faktur. Sesja i cała praca idą na osobnym wątku STA: wydruk faktury do PDF (Stimulsoft/WPF) był
-    /// sprawdzony w NexoBridgeKonsoli, która działa z [STAThread].
+    /// Doręczenie faktur automatu (KSeF + mail) - każde zlecenie w osobnym procesie potomnym (InvoiceDeliveryProcess.cs:
+    /// koordynator wysyłki e-Faktur w nexo działa tylko w pierwszej sesji procesu), pod tym samym SferaSessionGate co
+    /// tworzenie faktur, więc naraz trwa najwyżej jedna sesja Sfery mostu.
     /// </summary>
     public class InvoiceDeliveryBackgroundWorker : BackgroundService
     {
         private readonly InvoiceDeliveryJobQueue _jobQueue;
         private readonly InvoiceDeliveryResultStore _resultStore;
-        private readonly ILoggerFactory _loggerFactory;
         private readonly ILogger<InvoiceDeliveryBackgroundWorker> _workerLogger;
+        private readonly InvoiceDeliveryProcessRunner _runner;
 
         public InvoiceDeliveryBackgroundWorker(
             InvoiceDeliveryJobQueue jobQueue,
@@ -29,8 +28,8 @@ namespace NexoBridge.Workers
         {
             _jobQueue = jobQueue;
             _resultStore = resultStore;
-            _loggerFactory = loggerFactory;
-            _workerLogger = _loggerFactory.CreateLogger<InvoiceDeliveryBackgroundWorker>();
+            _workerLogger = loggerFactory.CreateLogger<InvoiceDeliveryBackgroundWorker>();
+            _runner = new InvoiceDeliveryProcessRunner(loggerFactory.CreateLogger<InvoiceDeliveryService>());
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -48,9 +47,14 @@ namespace NexoBridge.Workers
                     _resultStore.UpdateProgress(job.JobId, 2, "Czekam na wolną sesję Sfery...");
                     using (await SferaSessionGate.AcquireAsync(stoppingToken))
                     {
-                        InvoiceDeliveryReport report = await NaWatkuSta(() => Wykonaj(job, stoppingToken));
+                        InvoiceDeliveryReport report = await _runner.RunAsync(
+                            job, (procent, wiadomosc) => _resultStore.UpdateProgress(job.JobId, procent, wiadomosc), stoppingToken);
                         _resultStore.Store(report);
                     }
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception ex)
                 {
@@ -63,38 +67,6 @@ namespace NexoBridge.Workers
                     });
                 }
             }
-        }
-
-        private InvoiceDeliveryReport Wykonaj(InvoiceDeliveryJob job, CancellationToken token)
-        {
-            _resultStore.UpdateProgress(job.JobId, 3, "Budzenie Sfery...");
-            using var silnik = new SferaEngine();
-            silnik.Uruchom(job.Username, job.Password, job.DatabaseName, ProductId.Subiekt);
-            var service = new InvoiceDeliveryService(silnik.Sfera, _loggerFactory.CreateLogger<InvoiceDeliveryService>());
-            return service.Dorecz(job, (procent, wiadomosc) => _resultStore.UpdateProgress(job.JobId, procent, wiadomosc), token);
-        }
-
-        private static Task<T> NaWatkuSta<T>(Func<T> praca)
-        {
-            var wynik = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var watek = new Thread(() =>
-            {
-                try
-                {
-                    wynik.SetResult(praca());
-                }
-                catch (Exception ex)
-                {
-                    wynik.SetException(ex);
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "NexoBridge-InvoiceDelivery-STA",
-            };
-            watek.SetApartmentState(ApartmentState.STA);
-            watek.Start();
-            return wynik.Task;
         }
     }
 }

@@ -26,7 +26,8 @@ namespace NexoBridge.Services
     /// pełnego klienta poczty"). Zapisujemy szkic i planujemy wysyłkę "teraz" z "zezwól na wysłanie przez innego
     /// użytkownika" - wysyła ją otwarty Subiekt osoby z dostępem do konta pocztowego (ok. minuty w godzinach pracy).
     ///
-    /// Wołać na wątku STA (InvoiceDeliveryBackgroundWorker) - wydruk PDF (Stimulsoft/WPF) sprawdzony był w Konsoli [STAThread].
+    /// Wołać na wątku STA w procesie potomnym (Program.RunInvoiceDeliveryWorker, patrz InvoiceDeliveryProcess.cs) - wydruk
+    /// PDF (Stimulsoft/WPF) sprawdzony był w Konsoli [STAThread], a koordynator KSeF w nexo działa tylko w pierwszej sesji procesu.
     ///
     /// Każda operacja jest bezpieczna do powtórzenia: faktury z numerem KSeF nie wysyłamy drugi raz, a gdy przy fakturze
     /// jest już mail (szkic, zaplanowany, wysłany), nowego nie tworzymy.
