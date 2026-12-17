@@ -43,9 +43,26 @@ if ($ileZrodlo -ne $ilePaczka) { $bledy += "NexoDLLs: w paczce $ilePaczka plikow
 foreach ($p in $plikiSerwera) {
     if (Test-Path (Join-Path $Folder $p)) { $bledy += "w paczce jest plik serwera $p (nadpisalby serwerowy)" }
 }
-# Biblioteki nexo maja byc tylko w NexoDLLs - kopie obok programu rozjezdzaja sie z NexoDLLs po aktualizacji nexo.
-$kopieObokProgramu = @(Get-ChildItem $Folder -Filter 'InsERT.*.dll' -File).Count
-if ($kopieObokProgramu -gt 0) { $bledy += "obok programu lezy $kopieObokProgramu bibliotek InsERT.* (powinny byc tylko w NexoDLLs)" }
+# Biblioteki nexo maja byc w NexoDLLs - stare kopie obok programu rozjezdzaja sie z NexoDLLs po aktualizacji nexo.
+# Wyjatek: wydruk faktury (PDF do maila, InvoiceDeliveryService) kompiluje wzorzec Stimulsoft z odwolaniami do tych
+# bibliotek i szuka ich PLIKOW w folderze programu, nie w NexoDLLs (17.12: "Could not find file
+# 'C:\EMTApp\InsERT.Moria.PolaWlasne.dll'"). Lista ustalona w NexoBridgeKonsola --faktura-mail na ukladzie serwera
+# (FS standard(nowy)). Kopiujemy je tu z NexoDLLs przy kazdym budowaniu, wiec zawsze sa w tej samej wersji.
+$bibliotekiWydrukuObokProgramu = @(
+    'InsERT.Moria.API.dll',
+    'InsERT.Mox.Core.dll',
+    'InsERT.Moria.ModelDanych.dll',
+    'InsERT.Moria.PolaWlasne.dll',
+    'InsERT.Moria.Narzedzia.dll',
+    'InsERT.Mox.EntityFrameworkSupport.dll',
+    'InsERT.Mox.EntityFramework.Core.dll'
+)
+foreach ($b in $bibliotekiWydrukuObokProgramu) {
+    $zrodlo = Join-Path $Folder "NexoDLLs\$b"
+    if (Test-Path $zrodlo) { Copy-Item $zrodlo (Join-Path $Folder $b) -Force } else { $bledy += "brak NexoDLLs\$b (potrzebna obok programu do wydruku faktury)" }
+}
+$kopieObokProgramu = @(Get-ChildItem $Folder -Filter 'InsERT.*.dll' -File | Where-Object { $bibliotekiWydrukuObokProgramu -notcontains $_.Name })
+if ($kopieObokProgramu.Count -gt 0) { $bledy += "obok programu lezy $($kopieObokProgramu.Count) bibliotek InsERT.* spoza listy wydruku (powinny byc tylko w NexoDLLs)" }
 if ($bledy.Count -gt 0) {
     Write-Host ("Paczka w $Folder jest niekompletna:`n - " + ($bledy -join "`n - "))
     exit 1

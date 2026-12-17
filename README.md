@@ -145,7 +145,10 @@ Pełna, pogrupowana lista (ok. 70 tras): [docs/ARCHITEKTURA.md](docs/ARCHITEKTUR
 - **Kompletność `NexoDLLs`.** Brak pojedynczej biblioteki nie psuje startu, tylko konkretną funkcję. 15.12.2026 na
   serwerze brakowało bibliotek i nie działała wysyłka do KSeF. Dlatego `przygotuj-paczke.ps1` porównuje liczbę plików
   `NexoDLLs` z repo i sprawdza listę wymaganych plików (m.in. `InsERT.WebServices.Client.KSeF2.CollectiveIdentifiers.dll`).
-  Biblioteki `InsERT.*.dll` mają leżeć **tylko** w `NexoDLLs`, nie obok exe.
+  Biblioteki `InsERT.*.dll` mają leżeć w `NexoDLLs`, nie obok exe – z wyjątkiem 7 bibliotek, których szuka obok exe
+  wydruk faktury do maila (Stimulsoft kompiluje wzorzec z odwołaniami do plików w folderze programu; bez nich
+  „Could not find file 'C:\EMTApp\InsERT.Moria.PolaWlasne.dll'”). `przygotuj-paczke.ps1` kopiuje je przy każdym
+  budowaniu z `NexoDLLs`, więc wersja zawsze się zgadza; lista jest w skrypcie.
 - **Limit czasu importu:** zlecenie `/api/jobs/import` dłuższe niż `NEXO_IMPORT_JOB_TIMEOUT_MINUTES` (120) dostaje
   FAILED, ale wywołania Sfery nie da się przerwać – bramka zostaje zajęta. `NEXO_IMPORT_JOB_TIMEOUT_EXIT=true` kończy
   wtedy proces kodem 1 (ma sens tylko z ustawionym w usłudze Windows ponownym uruchomieniem po awarii).
