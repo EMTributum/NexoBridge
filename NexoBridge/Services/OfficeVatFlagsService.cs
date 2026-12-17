@@ -814,13 +814,16 @@ namespace NexoBridge.Services
             }
         }
 
-        private string NazwaOpiekuna(object opiekun)
+        internal static string NazwaOpiekuna(object opiekun)
         {
             object uzytkownik = SafeObj(opiekun, "Uzytkownik");
             object osoba = SafeObj(uzytkownik, "Osoba");
             if (osoba == null)
             {
-                return null;
+                // Uzytkownik bez przypisanej osoby (np. login "Szef" z nazwa "EMILIA KOSIOREK") - bierzemy nazwe
+                // uzytkownika z Nexo; inaczej taki opiekun znikal po cichu (16.12: NOMEX bez opiekuna dodatkowego).
+                string nazwaUzytkownika = SafeString(uzytkownik, "Nazwa")?.Trim();
+                return string.IsNullOrWhiteSpace(nazwaUzytkownika) ? null : nazwaUzytkownika;
             }
 
             string imie = SafeString(osoba, "Imie")?.Trim();
@@ -1009,7 +1012,7 @@ namespace NexoBridge.Services
             return null;
         }
 
-        private object SafeObj(object obj, string propertyName)
+        private static object SafeObj(object obj, string propertyName)
         {
             if (obj == null)
             {
@@ -1026,7 +1029,7 @@ namespace NexoBridge.Services
             }
         }
 
-        private string SafeString(object obj, string propertyName)
+        private static string SafeString(object obj, string propertyName)
         {
             var value = SafeObj(obj, propertyName);
             return value == null ? null : value.ToString();
