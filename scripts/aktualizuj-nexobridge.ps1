@@ -65,6 +65,51 @@ Add-Type -Namespace Aktualizacja -Name Sciezki -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern uint GetLongPathName(string sciezka, System.Text.StringBuilder wynik, uint rozmiar);
 '@
+# Prawo "Logowanie w trybie uslugi" (SeServiceLogonRight) dla konta uslugi - services.msc nadaje je sam, New-Service nie.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+namespace Aktualizacja {
+    public static class LsaPrawa {
+        [StructLayout(LayoutKind.Sequential)] struct LSA_UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+        [StructLayout(LayoutKind.Sequential)] struct LSA_OBJECT_ATTRIBUTES { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+        [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr systemName, ref LSA_OBJECT_ATTRIBUTES attributes, uint access, out IntPtr policy);
+        [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, LSA_UNICODE_STRING[] rights, uint count);
+        [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+        [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+        public static void Nadaj(string konto, string prawo) {
+            var sid = (SecurityIdentifier)new NTAccount(konto).Translate(typeof(SecurityIdentifier));
+            var bajty = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bajty, 0);
+            var atrybuty = new LSA_OBJECT_ATTRIBUTES();
+            atrybuty.Length = Marshal.SizeOf(atrybuty);
+            IntPtr polityka;
+            uint status = LsaOpenPolicy(IntPtr.Zero, ref atrybuty, 0x00000810, out polityka);
+            if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+            try {
+                var tekst = new LSA_UNICODE_STRING();
+                tekst.Buffer = Marshal.StringToHGlobalUni(prawo);
+                tekst.Length = (ushort)(prawo.Length * 2);
+                tekst.MaximumLength = (ushort)(tekst.Length + 2);
+                try {
+                    status = LsaAddAccountRights(polityka, bajty, new[] { tekst }, 1);
+                    if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+                } finally { Marshal.FreeHGlobal(tekst.Buffer); }
+            } finally { LsaClose(polityka); }
+        }
+    }
+}
+'@
+
+# Konto z zadania Harmonogramu bywa podane bez domeny/komputera ("Administrator") - usluga potrzebuje pelnej nazwy.
+function Pelne-Konto([string]$konto) {
+    if ($konto -match '[\\@]') { return $konto }
+    try { return ([Security.Principal.NTAccount]$konto).Translate([Security.Principal.SecurityIdentifier]).Translate([Security.Principal.NTAccount]).Value }
+    catch { return ".\$konto" }
+}
+
 function Pelna-Sciezka([string]$sciezka) {
     if (-not $sciezka) { return '' }
     $pelna = [IO.Path]::GetFullPath($sciezka.Trim().Trim('"', "'")).TrimEnd('\')
@@ -298,8 +343,15 @@ if ($PrzejdzNaUsluge) {
     if (Usluga-Mostu) { Napisz "Usluga $nazwaUslugi juz istnieje ($((Usluga-Mostu).Status)) - nic do zrobienia." Green; exit 0 }
     $zadanie = Zadanie-Mostu
     if (-not $zadanie) { Przerwij "nie ma zadania Harmonogramu $nazwaZadania - nie wiem, na jakim koncie uruchamiac most." }
+    # Dokladne konto z definicji zadania (tam bywa SID, a Principal.UserId podaje sama nazwe bez domeny/komputera).
     $konto = "$($zadanie.Principal.UserId)".Trim()
-    $systemowe = (-not $konto) -or $konto -match '^(SYSTEM|NT AUTHORITY\SYSTEM|LocalSystem|S-1-5-18)$'
+    try {
+        $idZadania = "$(([xml](Export-ScheduledTask -TaskName $nazwaZadania)).Task.Principals.Principal.UserId)".Trim()
+        if ($idZadania -match '^S-1-') { $konto = ([Security.Principal.SecurityIdentifier]$idZadania).Translate([Security.Principal.NTAccount]).Value }
+        elseif ($idZadania) { $konto = $idZadania }
+    } catch { }
+    $systemowe = (-not $konto) -or $konto -match '^(SYSTEM|NT AUTHORITY\\SYSTEM|LocalSystem|S-1-5-18)$'
+    if (-not $systemowe) { $konto = Pelne-Konto $konto }
     Napisz "Zadanie $nazwaZadania uruchamia most na koncie: $(if ($systemowe) { 'SYSTEM' } else { $konto })"
     Napisz "Usluga $nazwaUslugi dostanie to samo konto, autostart i ponowne uruchomienie po awarii (po 1 min, 1 min, 5 min)."
     $dane = $null
@@ -307,6 +359,20 @@ if ($PrzejdzNaUsluge) {
         Napisz "Podaj haslo konta $konto (usluga loguje sie tym kontem; haslo trafia tylko do Windows)."
         $dane = Get-Credential -UserName $konto -Message "Haslo konta $konto dla uslugi NexoBridge"
         if (-not $dane) { Napisz 'Niczego nie zmieniono.'; exit 0 }
+        # Nazwa poprawiona w oknie (np. EMT\Administrator zamiast EMT-SQL\Administrator) tez musi byc pelna.
+        $konto = Pelne-Konto $dane.UserName
+        $dane = New-Object System.Management.Automation.PSCredential($konto, $dane.Password)
+        # Haslo i prawo do logowania jako usluga sprawdzamy, ZANIM most zostanie zatrzymany.
+        try {
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c', 'exit' -Credential $dane `
+                -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -Wait -ErrorAction Stop
+        }
+        catch { Przerwij "Windows nie przyjal hasla konta $konto ($($_.Exception.Message)). Most dziala jak dotad." }
+        try {
+            [Aktualizacja.LsaPrawa]::Nadaj($konto, 'SeServiceLogonRight')
+            Napisz "Konto $konto ma prawo 'Logowanie w trybie uslugi'."
+        }
+        catch { Przerwij "nie udalo sie nadac kontu $konto prawa 'Logowanie w trybie uslugi' ($($_.Exception.Message)). Most dziala jak dotad." }
     }
     if (-not $BezPytania -and (Read-Host 'Przejsc teraz na usluge? Most zostanie na chwile zatrzymany. [T/N]') -notmatch '^[TtYy]') { Napisz 'Niczego nie zmieniono.'; exit 0 }
     Wstrzymaj-I-Czekaj $false
