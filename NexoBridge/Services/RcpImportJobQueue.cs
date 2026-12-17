@@ -1,28 +1,22 @@
 using NexoBridge.Models;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     public sealed class RcpImportJobQueue
     {
-        private readonly Channel<RcpImportJob> _queue;
-
-        public RcpImportJobQueue()
-        {
-            var options = new UnboundedChannelOptions { SingleReader = true };
-            _queue = Channel.CreateUnbounded<RcpImportJob>(options);
-        }
+        private readonly SledzonaKolejka<RcpImportJob> _queue = new("RcpImport");
 
         public async ValueTask QueueJobAsync(RcpImportJob job)
         {
-            await _queue.Writer.WriteAsync(job);
+            await _queue.DodajAsync(job);
         }
 
         public async ValueTask<RcpImportJob> DequeueAsync(CancellationToken cancellationToken)
         {
-            return await _queue.Reader.ReadAsync(cancellationToken);
+            return await _queue.PobierzAsync(cancellationToken);
         }
     }
 }

@@ -33,13 +33,27 @@ namespace NexoBridge.Infrastructure
 
         public static async Task<IDisposable> AcquireAsync(CancellationToken cancellationToken = default)
         {
-            await Gate.WaitAsync(cancellationToken);
-            return new Releaser();
+            // Sesja liczy się jako praca mostu od chwili czekania na bramkę (PracaMostu - bezpieczna aktualizacja).
+            IDisposable praca = PracaMostu.Biezaca.SesjaSfery();
+            try
+            {
+                await Gate.WaitAsync(cancellationToken);
+            }
+            catch
+            {
+                praca.Dispose();
+                throw;
+            }
+
+            return new Releaser(praca);
         }
 
         private sealed class Releaser : IDisposable
         {
+            private readonly IDisposable _praca;
             private bool _released;
+
+            public Releaser(IDisposable praca) => _praca = praca;
 
             public void Dispose()
             {
@@ -50,6 +64,7 @@ namespace NexoBridge.Infrastructure
 
                 _released = true;
                 Gate.Release();
+                _praca.Dispose();
             }
         }
     }

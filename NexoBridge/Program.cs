@@ -401,10 +401,37 @@ namespace NexoBridge
                     await next();
                 });
 
+                // Bezpieczna aktualizacja (PracaMostu): podczas wstrzymania nowe zlecenia dostają 503 z prośbą o ponowienie
+                // za minutę (klasyfikator ponawia sam), a każde liczone żądanie trzyma licznik pracy do swojego końca.
+                app.Use(async (context, next) =>
+                {
+                    string sciezka = context.Request.Path.Value;
+                    if (PracaMostu.Biezaca.CzyOdrzucic(context.Request.Method, sciezka))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        context.Response.Headers["Retry-After"] = "60";
+                        context.Response.Headers["X-NexoBridge-Aktualizacja"] = "1";
+                        await context.Response.WriteAsJsonAsync(new { message = "Trwa aktualizacja NexoBridge - spróbuj ponownie za minutę." });
+                        return;
+                    }
+
+                    if (!PracaMostu.CzyLiczycZapytanie(sciezka))
+                    {
+                        await next();
+                        return;
+                    }
+
+                    using (PracaMostu.Biezaca.Zapytanie())
+                    {
+                        await next();
+                    }
+                });
+
                 // Rejestrujemy trasę dla naszego Huba
                 app.MapHub<ProgressHub>("/progressHub");
 
                 app.MapHealthEndpoints();
+                app.MapAktualizacjaEndpoints();
                 app.MapImportEndpoints();
                 app.MapOfficeVatFlagsEndpoints();
                 app.MapRcpEmployeeMappingEndpoints();

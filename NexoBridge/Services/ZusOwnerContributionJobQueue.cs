@@ -1,28 +1,22 @@
 using NexoBridge.Models;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     public class ZusOwnerContributionJobQueue
     {
-        private readonly Channel<ZusOwnerContributionBatchJob> _queue;
-
-        public ZusOwnerContributionJobQueue()
-        {
-            var options = new UnboundedChannelOptions { SingleReader = true };
-            _queue = Channel.CreateUnbounded<ZusOwnerContributionBatchJob>(options);
-        }
+        private readonly SledzonaKolejka<ZusOwnerContributionBatchJob> _queue = new("ZusOwnerContribution");
 
         public async ValueTask QueueJobAsync(ZusOwnerContributionBatchJob job)
         {
-            await _queue.Writer.WriteAsync(job);
+            await _queue.DodajAsync(job);
         }
 
         public async ValueTask<ZusOwnerContributionBatchJob> DequeueAsync(CancellationToken cancellationToken)
         {
-            return await _queue.Reader.ReadAsync(cancellationToken);
+            return await _queue.PobierzAsync(cancellationToken);
         }
     }
 }

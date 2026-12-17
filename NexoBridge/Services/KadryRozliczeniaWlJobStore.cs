@@ -3,19 +3,19 @@ using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     /// <summary>Kolejka zleceń zbiorczego naliczania składek ZUS właścicieli (jedno zlecenie naraz - naliczanie zapisuje w bazie klienta).</summary>
     public class KadryRozliczeniaWlJobQueue
     {
-        private readonly Channel<KadryRozliczeniaWlJob> _queue = Channel.CreateUnbounded<KadryRozliczeniaWlJob>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly SledzonaKolejka<KadryRozliczeniaWlJob> _queue = new("KadryRozliczeniaWl");
 
-        public async ValueTask QueueJobAsync(KadryRozliczeniaWlJob job) => await _queue.Writer.WriteAsync(job);
+        public async ValueTask QueueJobAsync(KadryRozliczeniaWlJob job) => await _queue.DodajAsync(job);
 
-        public async ValueTask<KadryRozliczeniaWlJob> DequeueAsync(CancellationToken cancellationToken) => await _queue.Reader.ReadAsync(cancellationToken);
+        public async ValueTask<KadryRozliczeniaWlJob> DequeueAsync(CancellationToken cancellationToken) => await _queue.PobierzAsync(cancellationToken);
     }
 
     /// <summary>Wyniki zleceń w pamięci (usuwane po <see cref="ResultTtl"/>, bo zawierają nazwiska) + pilnowanie, że ta sama

@@ -2,19 +2,19 @@ using NexoBridge.Models;
 using System;
 using System.Collections.Concurrent;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     /// <summary>Kolejka zleceń wysyłki maili kadr (jeden czytelnik - worker w sesji Sfery, jak InvoiceDelivery).</summary>
     public class KadryMaileJobQueue
     {
-        private readonly Channel<KadryMaileJob> _queue = Channel.CreateUnbounded<KadryMaileJob>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly SledzonaKolejka<KadryMaileJob> _queue = new("KadryMaile");
 
-        public async ValueTask QueueJobAsync(KadryMaileJob job) => await _queue.Writer.WriteAsync(job);
+        public async ValueTask QueueJobAsync(KadryMaileJob job) => await _queue.DodajAsync(job);
 
-        public async ValueTask<KadryMaileJob> DequeueAsync(CancellationToken cancellationToken) => await _queue.Reader.ReadAsync(cancellationToken);
+        public async ValueTask<KadryMaileJob> DequeueAsync(CancellationToken cancellationToken) => await _queue.PobierzAsync(cancellationToken);
     }
 
     /// <summary>Wyniki zleceń wysyłki maili kadr (w pamięci, 24 h) i ich postęp.</summary>

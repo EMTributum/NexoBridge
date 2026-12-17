@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NexoBridge.Infrastructure;
 using NexoBridge.Models;
 using NexoBridge.Services;
 using System;
@@ -60,6 +61,12 @@ namespace NexoBridge.Workers
 
         private async Task ExecutePollRunAsync(CancellationToken cancellationToken)
         {
+            if (PracaMostu.Biezaca.Wstrzymany)
+            {
+                _logger.LogInformation("Pomijam polling RCP, bo most jest wstrzymany do aktualizacji - wróci przy następnym terminie.");
+                return;
+            }
+
             string sourceUrl = _runtimeSettings.GetResolvedSourceUrl();
             if (string.IsNullOrWhiteSpace(sourceUrl))
             {

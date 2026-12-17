@@ -1,28 +1,22 @@
 using NexoBridge.Models;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     public class RawPayrollCountsJobQueue
     {
-        private readonly Channel<RawPayrollCountsBatchJob> _queue;
-
-        public RawPayrollCountsJobQueue()
-        {
-            var options = new UnboundedChannelOptions { SingleReader = true };
-            _queue = Channel.CreateUnbounded<RawPayrollCountsBatchJob>(options);
-        }
+        private readonly SledzonaKolejka<RawPayrollCountsBatchJob> _queue = new("RawPayrollCounts");
 
         public async ValueTask QueueJobAsync(RawPayrollCountsBatchJob job)
         {
-            await _queue.Writer.WriteAsync(job);
+            await _queue.DodajAsync(job);
         }
 
         public async ValueTask<RawPayrollCountsBatchJob> DequeueAsync(CancellationToken cancellationToken)
         {
-            return await _queue.Reader.ReadAsync(cancellationToken);
+            return await _queue.PobierzAsync(cancellationToken);
         }
     }
 }

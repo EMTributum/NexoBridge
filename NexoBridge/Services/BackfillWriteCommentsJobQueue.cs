@@ -1,28 +1,22 @@
 using NexoBridge.Models;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using NexoBridge.Infrastructure;
 
 namespace NexoBridge.Services
 {
     public class BackfillWriteCommentsJobQueue
     {
-        private readonly Channel<BackfillWriteCommentsJob> _queue;
-
-        public BackfillWriteCommentsJobQueue()
-        {
-            var options = new UnboundedChannelOptions { SingleReader = true };
-            _queue = Channel.CreateUnbounded<BackfillWriteCommentsJob>(options);
-        }
+        private readonly SledzonaKolejka<BackfillWriteCommentsJob> _queue = new("BackfillWriteComments");
 
         public async ValueTask QueueJobAsync(BackfillWriteCommentsJob job)
         {
-            await _queue.Writer.WriteAsync(job);
+            await _queue.DodajAsync(job);
         }
 
         public async ValueTask<BackfillWriteCommentsJob> DequeueAsync(CancellationToken cancellationToken)
         {
-            return await _queue.Reader.ReadAsync(cancellationToken);
+            return await _queue.PobierzAsync(cancellationToken);
         }
     }
 }
