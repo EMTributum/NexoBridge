@@ -112,6 +112,7 @@ Pełna, pogrupowana lista (ok. 70 tras): [docs/ARCHITEKTURA.md](docs/ARCHITEKTUR
 | Metoda i ścieżka | Do czego |
 |---|---|
 | `GET /ping` | Healthcheck (bez klucza API). |
+| `GET /api/aktualizacja/stan`, `POST .../wstrzymaj`, `POST .../wznow` | Bezpieczna aktualizacja: czy most pracuje, wstrzymanie nowych zleceń (503 + `Retry-After`) i wznowienie. Tylko z samego serwera (127.0.0.1). |
 | `POST /api/jobs/import` | Import faktur EPP (+PDF, numery KSeF) do Rachmistrza/Rewizora klienta, opcjonalnie VAT/VAT-UE. Postęp i wynik przez SignalR. |
 | `POST /api/jobs/invoices`, `GET .../{jobId}` | Wystawienie FS w Subiekcie biura (automat rozliczeń). Powtórzony `idempotencyKey` → 409 `DUPLICATE`. |
 | `POST /api/jobs/invoice-delivery`, `GET .../{jobId}` | Doręczenie faktur: wysyłka do KSeF i/lub mail z PDF. |
@@ -153,31 +154,63 @@ Pełna, pogrupowana lista (ok. 70 tras): [docs/ARCHITEKTURA.md](docs/ARCHITEKTUR
 
 ## 7. Wdrożenie
 
-Serwer `EMT-SQL`, program w `C:\EMTApp`, działa jako usługa Windows (skrypt szuka jej po ścieżce do
-`C:\EMTApp\NexoBridge.exe`), logi w `C:\EMTApp\Logs`. `.env` serwera musi mieć `NEXO_BIN_PATH=C:\EMTApp\NexoDLLs`.
+Serwer `EMT-SQL`, program w `C:\EMTApp`, logi w `C:\EMTApp\Logs`. Most uruchamia usługa Windows `NexoBridgeService`
+(do 2026-12 było to zadanie Harmonogramu `NexoBridgeBackground` – patrz „Przejście na usługę” niżej). Archiwizator
+(`C:\EMTApp\archiwizacja`, repo `NexoAchiwizacja`) korzysta z tych samych bibliotek nexo (`C:\EMTApp\NexoDLLs`),
+więc wydaje się go zawsze razem z mostem.
 
-1. **Paczka** (komputer deweloperski): `dotnet build NexoBridge\NexoBridge.csproj -c Release`. Po budowaniu
-   `scripts\przygotuj-paczke.ps1` sprawdza: wymagane pliki (exe, schematy, kluczowe DLL-e), równą liczbę plików
-   `NexoDLLs` w paczce i w repo, brak plików serwera (`.env`, `employee-mappings.json`, `rcp-import-state.json`,
-   `poczekalnia-baseline.json`) i brak `InsERT.*.dll` obok exe. Potem dopisuje `WERSJA.txt` (data, komputer, commit +
-   liczba niezacommitowanych zmian, data `InsERT.Moria.Sfera.dll`), `spis-paczki.csv` (SHA256 każdego pliku) i kopiuje
-   `wdroz-paczke.ps1` oraz `inwentarz-serwera.ps1`.
-2. **Kopiowanie:** cały `bin\Release` na serwer, do osobnego folderu (nie do `C:\EMTApp`).
-3. **Próba** (PowerShell jako administrator, w folderze paczki):
-   `powershell -ExecutionPolicy Bypass -File .\wdroz-paczke.ps1 -TylkoSprawdz` – nic nie zmienia; pokazuje wersję,
-   usługę, co trafi do kopii, co zostaje i czy `NEXO_BIN_PATH` jest poprawny.
-4. **Wdrożenie:** to samo bez `-TylkoSprawdz` (parametry: `-Cel`, domyślnie `C:\EMTApp`; `-Port`, domyślnie 5000).
-   Skrypt kolejno: przerywa, jeśli `NEXO_BIN_PATH` ≠ `C:\EMTApp\NexoDLLs` → zatrzymuje usługę i sprawdza, że proces
-   nie żyje → **przenosi** stary program (pliki `.dll .exe .pdb .json .pak .chm .config .xml .txt .csv .ps1` oraz
-   foldery `NexoDLLs`, `Logistyka`, `Deklaracje`, `KontrolaSkarbowa`, `Schemas`, `runtimes`, `wwwroot`, językowe) do
-   `C:\EMTApp_kopia_RRRRMMDD-GGMM` – nic nie kasuje → kopiuje paczkę → porównuje SHA256 każdego pliku ze spisem i
-   sprawdza, czy pliki serwera zostały → przy niezgodności **nie uruchamia usługi** (kod 1) → uruchamia usługę i do
-   90 s czeka, aż coś nasłuchuje na porcie.
-   Zostają na miejscu: `.env`, `employee-mappings.json`, `rcp-import-state.json`, `poczekalnia-baseline.json`, `Logs`
-   i nierozpoznane pliki/foldery (skrypt je wypisuje).
-5. **Powrót:** zatrzymaj usługę, przenieś zawartość `C:\EMTApp_kopia_...` z powrotem do `C:\EMTApp`, uruchom usługę.
-6. **Spis serwera:** `scripts\inwentarz-serwera.ps1` (tylko odczyt) – CSV z plikami `C:\EMTApp` (rozmiar, wersja,
-   SHA256) na Pulpicie, do porównania z paczką.
+**1. Wydanie – na EMT-APL-RDS** (tu jest repo i biblioteki nexo, których nie ma w git):
+```
+powershell -ExecutionPolicy Bypass -File C:\Automatyzacja\NexoBridge\scripts\wydaj.ps1
+```
+- Pilnuje aktualnego kodu: w repo mostu i archiwizatora robi `git fetch`, odmawia przy niezapisanych zmianach albo
+  niewypchniętych commitach, a gdy repo jest za `origin` – robi `git pull --ff-only`. Buduje się tylko z `main`/`master`.
+- Puszcza testy mostu, buduje most (`dotnet build -c Release` → `bin\Release`, sprawdzenie kompletu przez
+  `scripts\przygotuj-paczke.ps1`: wymagane pliki, liczba plików `NexoDLLs`, brak plików serwera i `InsERT.*.dll` obok
+  exe, `WERSJA.txt`, `spis-paczki.csv` z SHA256) i archiwizator (`dotnet publish`).
+- Składa jedno wydanie w `C:\Automatyzacja\Wydania\NexoBridge` (`most\`, `archiwizacja\` + `spis-archiwizacji.csv`,
+  `aktualizuj-nexobridge.ps1`, `Aktualizuj NexoBridge.cmd`, `WYDANIE.txt`). Powstaje obok i podmienia stare na końcu.
+
+**2. Aktualizacja – na EMT-SQL:** dwuklik w skrót **„Aktualizuj NexoBridge”** na pulpicie (plik
+`scripts\Aktualizuj NexoBridge.cmd`, raz skopiowany na pulpit). Sam prosi o uprawnienia administratora, pobiera wydanie
+robocopy z `\EMT-APL-RDS\C$\Automatyzacja\Wydania\NexoBridge` do `C:\EMTApp_wydanie` i uruchamia
+`aktualizuj-nexobridge.ps1`, który:
+1. porównuje wydanie z `C:\EMTApp` (spis z poprzedniego wdrożenia, przy pierwszym – sumy kontrolne plików) i pokazuje,
+   co się zmieni; gdy nic – kończy,
+2. pyta o potwierdzenie,
+3. **wstrzymuje most** (`POST /api/aktualizacja/wstrzymaj`): nowe zlecenia (POST/PUT/DELETE pod `/api`) dostają 503
+   z `Retry-After: 60` i `X-NexoBridge-Aktualizacja: 1` – Klasyfikator ponawia je sam po minucie; odczyty (GET) działają,
+   żeby dało się dokończyć odpytywanie trwających zleceń. Skrypt czeka bez limitu, aż `GET /api/aktualizacja/stan`
+   pokaże brak pracy (zlecenia w kolejkach, zapytania, sesje Sfery – `Infrastructure\PracaMostu.cs`) przez 15 s
+   (czas na odebranie wyników), a gdy wydanie zmienia archiwizator albo biblioteki nexo – też na koniec archiwizacji.
+   Wstrzymanie wygasa samo po 2 min bez odnowienia (zamknięte okno nie zostawi mostu zablokowanego),
+4. zatrzymuje most (usługę, a dawniej zadanie Harmonogramu) i sprawdza, że proces nie żyje i port nie odpowiada,
+5. robi **jedną** kopię zapasową w `C:\EMTApp_poprzednia` (poprzednia jest usuwana): pliki programu i `.env`, a
+   `NexoDLLs` (~1,2 GB) tylko wtedy, gdy wydanie je zmienia; archiwizator – gdy się zmienia (bez `.env`, `s3.json`,
+   `logs`, `temp`),
+6. wgrywa wydanie, sprawdza SHA256 każdego pliku ze spisem i `NEXO_BIN_PATH=C:\EMTApp\NexoDLLs` w `.env` (zmienia tylko
+   tę linię),
+7. uruchamia most i do 2 min czeka, aż `/api/aktualizacja/stan` odpowie commitem z wydania; inaczej **sam wraca** do
+   wersji z kopii.
+
+Zostają nietknięte: `.env` (poza `NEXO_BIN_PATH`), `employee-mappings.json`, `rcp-import-state.json`,
+`poczekalnia-baseline.json`, `Logs`, `monitoring`, `NexoBridgeBackup`. Przebieg zapisuje się w
+`C:\EMTApp\Logs\aktualizacja-*.log`.
+
+Ręcznie (PowerShell jako administrator, w `C:\EMTApp_wydanie`): `-TylkoSprawdz` (plan, nic nie zmienia), `-Wycofaj`
+(powrót do `C:\EMTApp_poprzednia`), `-Wymus` (wdrożenie mimo braku różnic). Przy pierwszym przejściu na skrypt na
+serwerze działa jeszcze most bez `/api/aktualizacja` – skrypt mówi, że nie umie go wstrzymać, i pyta, czy kontynuować
+(wtedy trzeba trafić na moment, gdy Klasyfikator nic nie zleca).
+
+**Przejście na usługę (jednorazowo):** w `C:\EMTApp_wydanie`, PowerShell jako administrator:
+`powershell -ExecutionPolicy Bypass -File .\aktualizuj-nexobridge.ps1 -PrzejdzNaUsluge`. Skrypt odczytuje konto
+zadania `NexoBridgeBackground` (dla zwykłego konta prosi o jego hasło), wstrzymuje most i czeka na koniec pracy,
+zakłada usługę `NexoBridgeService` na tym samym koncie (autostart, restart po awarii po 1/1/5 min), wyłącza zadanie
+i sprawdza, że most odpowiada. Gdy usługa nie wstanie, usuwa ją i wraca do zadania. Program używa
+`AppContext.BaseDirectory` (`.env`, `Logs`, `NexoDLLs`), więc katalog roboczy usługi (System32) mu nie przeszkadza.
+
+**Spis serwera:** `scripts\inwentarz-serwera.ps1` (tylko odczyt) – CSV z plikami `C:\EMTApp` (rozmiar, wersja,
+SHA256) na Pulpicie, do porównania z paczką.
 
 ## 8. Testy
 

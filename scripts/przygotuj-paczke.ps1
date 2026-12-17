@@ -1,6 +1,6 @@
 <#
   Konczy budowanie wersji Release: sprawdza, czy bin\Release jest kompletna paczka do skopiowania do C:\EMTApp
-  na serwerze, i dopisuje do niej opis wersji, spis kontrolny oraz skrypt wdrozenia.
+  na serwerze, i dopisuje do niej opis wersji i spis kontrolny (wydanie sklada scripts\wydaj.ps1).
   Uruchamiane automatycznie przez NexoBridge.csproj po budowaniu Release (dotnet build -c Release).
   Blad tutaj = blad budowania, z lista brakow.
 
@@ -60,11 +60,11 @@ $sfera = (Get-Item (Join-Path $Folder 'NexoDLLs\InsERT.Moria.Sfera.dll')).LastWr
     "NexoBridge zbudowany $(Get-Date -Format 'yyyy-MM-dd HH:mm') na $env:COMPUTERNAME",
     $opisCommita,
     "Biblioteki nexo (InsERT.Moria.Sfera.dll) z dnia: $sfera",
-    "Wdrozenie: skopiuj caly folder na serwer (nie do C:\EMTApp) i uruchom w nim wdroz-paczke.ps1 (najpierw z -TylkoSprawdz)."
+    "Wdrozenie: scripts\wydaj.ps1 sklada wydanie, na serwerze skrot 'Aktualizuj NexoBridge' z pulpitu."
 ) | Set-Content -Path (Join-Path $Folder 'WERSJA.txt') -Encoding UTF8
 
 & (Join-Path $PSScriptRoot 'inwentarz-serwera.ps1') -Root $Folder -Out (Join-Path $Folder 'spis-paczki.csv') | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'wdroz-paczke.ps1') $Folder -Force
+Remove-Item (Join-Path $Folder 'wdroz-paczke.ps1') -ErrorAction SilentlyContinue  # dawny skrypt wdrozenia, zastapiony przez aktualizuj-nexobridge.ps1
 Copy-Item (Join-Path $PSScriptRoot 'inwentarz-serwera.ps1') $Folder -Force
 
 $mb = [math]::Round(((Get-ChildItem $Folder -Recurse -File | Measure-Object Length -Sum).Sum / 1MB))
