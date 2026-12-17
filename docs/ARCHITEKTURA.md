@@ -141,6 +141,7 @@ Wszystkie poza `/ping` wymagają nagłówka `X-Nexo-Bridge-Api-Key`, o ile `NEXO
 | Trasa | Opis |
 |---|---|
 | `POST /api/kzm/odczyt` | SQL: stan deklaracji klientów do kontroli zamknięcia miesiąca. |
+| `POST /api/kzm/finanse` | SQL (tylko odczyt, osobny od `/odczyt`): fakty do kontroli RZiS i CIT - rok obrachunkowy, wyliczone RZiS, obroty kont wynikowych, podpięcia kont do RZiS i CIT, zaliczki CIT. Oceny liczy Klasyfikator. |
 | `POST /api/sprawozdania/przeglad` | SQL: które bazy mają bilans/RZiS za rok. |
 | `POST /api/sprawozdania/lista` | SQL: wszystkie wyliczone bilanse i RZiS jednej bazy za rok. |
 | `POST /api/sprawozdania/szczegoly` | SQL: kwoty wybranej pary, obroty konta 010, dane firmy, zasady rachunkowości. |
