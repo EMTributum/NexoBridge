@@ -610,7 +610,7 @@ namespace NexoBridge.Tests
             Assert.Equal(Sorted("id", "from", "to"), SortedKeys(item.GetProperty("fiscalYear")));
             Assert.Equal(Sorted("instanceId", "definitionId", "name", "kind"), SortedKeys(item.GetProperty("statements")[0]));
             var rzis = item.GetProperty("computedRzis")[0];
-            Assert.Equal(Sorted("id", "definitionId", "instanceId", "definitionName", "periodFrom", "periodTo", "computedOn", "netProfit", "positions"), SortedKeys(rzis));
+            Assert.Equal(Sorted("id", "definitionId", "instanceId", "definitionName", "periodFrom", "periodTo", "computedOn", "netProfit", "incomeTaxPosition", "positions"), SortedKeys(rzis));
             Assert.Equal(Sorted("fieldId", "symbol", "name", "value"), SortedKeys(rzis.GetProperty("positions")[0]));
             Assert.Equal(Sorted("id", "definitionId", "instanceId", "periodFrom", "periodTo", "computedOn"), SortedKeys(item.GetProperty("latestComputedRzis")));
             var account = item.GetProperty("accounts")[0];

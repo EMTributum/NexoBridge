@@ -402,6 +402,43 @@ namespace NexoBridge.Tests
             Assert.Equal(expected, KontrolaFinansowaLogic.IsNetProfitName(name));
         }
 
+        [Theory]
+        [InlineData("Rachunek zysków i strat (wariant porównawczy) standardowy", "J", "Podatek")]
+        [InlineData("Rachunek zysków i strat (wariant porównawczy) dla małych jednostek", "I", "Podatek")]
+        [InlineData("Rachunek zysków i strat (wariant kalkulacyjny) standardowy", "M", "Podatek")]
+        [InlineData("Rachunek zysków i strat dla mikrojednostek", "E", "Podatek dochodowy")]
+        public void BuildComputedRzis_KeepsExplicitTaxZeroApartFromOtherCharges(string definition, string code, string name)
+        {
+            var report = new KontrolaFinansowaLogic.ComputedRow { Id = 1, DefinitionName = definition };
+            var tax = new KontrolaFinansowaLogic.ValueRow
+                { ReportId = 1, FieldId = 10, Symbol = code, Code = code, Name = name, Value = 0m };
+            var other = new KontrolaFinansowaLogic.ValueRow
+                { ReportId = 1, FieldId = 11, Symbol = "K", Code = "K", Name = "Pozostałe obowiązkowe zmniejszenia", Value = 7284m };
+            var result = Assert.Single(KontrolaFinansowaLogic.BuildComputedRzis(
+                new[] { report }, new[] { tax, other }, Array.Empty<KontrolaFinansowaLogic.ComponentRow>()));
+
+            Assert.Equal(10, result.IncomeTaxPosition.FieldId);
+            Assert.Equal(code, result.IncomeTaxPosition.Symbol);
+            Assert.Equal(0m, result.IncomeTaxPosition.Value);
+            Assert.Equal(7284m, Assert.Single(result.Positions).Value);
+        }
+
+        [Fact]
+        public void BuildComputedRzis_IncomeTaxMissingValueOrAmbiguousFieldDoesNotBecomeZero()
+        {
+            var report = new KontrolaFinansowaLogic.ComputedRow { Id = 1, DefinitionName = "Własny wariant" };
+            var tax = new KontrolaFinansowaLogic.ValueRow { ReportId = 1, FieldId = 10, Name = "Podatek dochodowy" };
+            var components = Array.Empty<KontrolaFinansowaLogic.ComponentRow>();
+            Assert.Null(Assert.Single(KontrolaFinansowaLogic.BuildComputedRzis(
+                new[] { report }, new[] { tax }, components)).IncomeTaxPosition);
+
+            tax.Value = 2m;
+            var duplicate = new KontrolaFinansowaLogic.ValueRow
+                { ReportId = 1, FieldId = 11, Name = "Podatek dochodowy", Value = 4m };
+            Assert.Null(Assert.Single(KontrolaFinansowaLogic.BuildComputedRzis(
+                new[] { report }, new[] { tax, duplicate }, components)).IncomeTaxPosition);
+        }
+
         [Fact]
         public void LastDayOfMonth_HandlesFebruaryAndYearEnd()
         {

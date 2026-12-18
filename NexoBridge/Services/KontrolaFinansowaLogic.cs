@@ -105,7 +105,7 @@ namespace NexoBridge.Services
         public sealed class ValueRow
         {
             public int ReportId, FieldId;
-            public string Symbol, Name;
+            public string Symbol, Name, Code;
             public decimal? Value;
         }
 
@@ -322,10 +322,29 @@ namespace NexoBridge.Services
                     PeriodTo = DateText(row.To),
                     ComputedOn = DateText(row.ComputedOn),
                     NetProfit = profit?.Value,
+                    IncomeTaxPosition = ReadIncomeTaxPosition(row.DefinitionName, rows),
                     Positions = positions,
                 });
             }
             return result;
+        }
+
+        private static KzfPosition ReadIncomeTaxPosition(string definitionName, IReadOnlyList<ValueRow> rows)
+        {
+            string variant = SprawozdaniaLogic.RozpoznajOdmiane(false, definitionName);
+            var codesByPosition = SprawozdaniaLogic.KodyPozycji(false, variant);
+            var matches = Array.Empty<ValueRow>();
+            if (codesByPosition != null && codesByPosition.TryGetValue("podatek_dochodowy", out var codes))
+                matches = rows.Where(v => codes.Contains(v.Code?.Trim(), StringComparer.OrdinalIgnoreCase)).ToArray();
+
+            if (matches.Length == 0)
+                matches = rows.Where(v => string.Equals(v.Name?.Trim(), "Podatek dochodowy", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+            if (matches.Length != 1 || matches[0].Value is not decimal value)
+                return null;
+
+            var field = matches[0];
+            return new KzfPosition { FieldId = field.FieldId, Symbol = field.Symbol, Name = field.Name, Value = value };
         }
 
         public static KzfLatestRzis BuildLatestRzis(ComputedRow row) => row == null ? null : new KzfLatestRzis

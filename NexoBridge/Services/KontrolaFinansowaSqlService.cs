@@ -112,14 +112,14 @@ namespace NexoBridge.Services
             ORDER BY w.DataWyliczenia DESC, w.Id DESC";
 
         private const string ValuesSqlPrefix = $@"
-            SELECT v.SprawozdanieId AS Wid, v.PoleId, p.Symbol, p.Nazwa, SUM(v.WartoscDecimal) AS Wartosc
+            SELECT v.SprawozdanieId AS Wid, v.PoleId, p.Symbol, p.Nazwa, p.NazwaPolaWysylki AS Kod, SUM(v.WartoscDecimal) AS Wartosc
             FROM {Schema}WyliczoneWartosciPolSprawozdanFinansowych2 v
             JOIN {Schema}DefinicjePolSprawozdanFinansowych2 p ON p.Id = v.PoleId
             JOIN {Schema}DefinicjeKolumnSprawozdanFinansowych2 k ON k.Id = v.KolumnaId
             WHERE k.Funkcja = @kolumna AND v.SprawozdanieId IN (";
 
         private const string ValuesSqlSuffix = @")
-            GROUP BY v.SprawozdanieId, v.PoleId, p.Symbol, p.Nazwa
+            GROUP BY v.SprawozdanieId, v.PoleId, p.Symbol, p.Nazwa, p.NazwaPolaWysylki
             ORDER BY v.SprawozdanieId, v.PoleId";
 
         /// <summary>Wartości pozycji wyliczonych RZiS w kolumnie bieżącej. Lista id to wyłącznie liczby całkowite z bazy (nie tekst z żądania).</summary>
@@ -385,6 +385,7 @@ namespace NexoBridge.Services
                     FieldId = Int(r["PoleId"]) ?? 0,
                     Symbol = Str(r["Symbol"]),
                     Name = Str(r["Nazwa"]),
+                    Code = Str(r["Kod"]),
                     Value = Dec(r["Wartosc"]),
                 }).ToList();
             }

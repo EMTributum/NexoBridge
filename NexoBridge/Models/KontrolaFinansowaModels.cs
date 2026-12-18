@@ -152,6 +152,10 @@ namespace NexoBridge.Models
         [JsonPropertyName("netProfit")]
         public decimal? NetProfit { get; set; }
 
+        /// <summary>Wartość pozycji podatku dochodowego z kolumny bieżącej; null, gdy brak jednoznacznego pola lub wartości.</summary>
+        [JsonPropertyName("incomeTaxPosition")]
+        public KzfPosition IncomeTaxPosition { get; set; }
+
         /// <summary>Kolumna bieżąca: pozycje z wartością różną od 0 oraz pozycje mające składniki (konta) w instancji.</summary>
         [JsonPropertyName("positions")]
         public List<KzfPosition> Positions { get; set; } = new();
