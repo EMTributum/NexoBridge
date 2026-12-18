@@ -80,7 +80,7 @@ $sfera = (Get-Item (Join-Path $Folder 'NexoDLLs\InsERT.Moria.Sfera.dll')).LastWr
     "Wdrozenie: scripts\wydaj.ps1 sklada wydanie, na serwerze skrot 'Aktualizuj NexoBridge' z pulpitu."
 ) | Set-Content -Path (Join-Path $Folder 'WERSJA.txt') -Encoding UTF8
 
-& (Join-Path $PSScriptRoot 'inwentarz-serwera.ps1') -Root $Folder -Out (Join-Path $Folder 'spis-paczki.csv') | Out-Null
+& (Join-Path $PSScriptRoot 'inwentarz-serwera.ps1') -Root $Folder -Out (Join-Path $Folder 'spis-paczki.csv') -WymagajSum | Out-Null
 Remove-Item (Join-Path $Folder 'wdroz-paczke.ps1') -ErrorAction SilentlyContinue  # dawny skrypt wdrozenia, zastapiony przez aktualizuj-nexobridge.ps1
 Copy-Item (Join-Path $PSScriptRoot 'inwentarz-serwera.ps1') $Folder -Force
 

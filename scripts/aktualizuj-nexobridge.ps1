@@ -121,9 +121,17 @@ function Przerwij([string]$tekst) { Napisz "`nPRZERWANO: $tekst" Red; exit 1 }
 
 # ---------- spisy plikow ----------
 
-function Wczytaj-Spis([string]$plik) {
+function Wczytaj-Spis([string]$plik, [switch]$WymagajSum) {
     $spis = @{}
-    if (Test-Path $plik) { foreach ($w in Import-Csv $plik) { $spis[$w.Sciezka] = $w.SHA256 } }
+    if (Test-Path -LiteralPath $plik) {
+        foreach ($w in Import-Csv -LiteralPath $plik) {
+            if ($WymagajSum -and ($w.SHA256 -notmatch '^[0-9A-Fa-f]{64}$' -or [string]::IsNullOrWhiteSpace($w.Sciezka))) {
+                throw "Niepoprawna suma SHA-256 w $plik dla '$($w.Sciezka)'. Zbuduj wydanie ponownie."
+            }
+            $spis[$w.Sciezka] = $w.SHA256
+        }
+        if ($WymagajSum -and $spis.Count -eq 0) { throw "Pusty spis w $plik. Zbuduj wydanie ponownie." }
+    }
     return $spis
 }
 
@@ -412,7 +420,11 @@ $commitNowy = Commit-Z (Join-Path $wydanieMostu 'WERSJA.txt') 'Commit:'
 $commitObecny = Commit-Z (Join-Path $Cel 'WERSJA.txt') 'Commit:'
 Napisz "Obecnie w $Cel`: most $(if ($commitObecny) { "commit $commitObecny" } else { '(wersja nieznana)' })"
 
-$spisMostu = Wczytaj-Spis (Join-Path $wydanieMostu 'spis-paczki.csv')
+try {
+    $spisMostu = Wczytaj-Spis (Join-Path $wydanieMostu 'spis-paczki.csv') -WymagajSum
+    $spisArchiwizatora = Wczytaj-Spis (Join-Path $wydanie 'spis-archiwizacji.csv') -WymagajSum
+}
+catch { Przerwij $_.Exception.Message }
 foreach ($p in $tylkoWWydaniu) { $spisMostu.Remove($p) }
 Napisz 'Porownuje pliki (przy pierwszym uruchomieniu liczy sumy kontrolne bibliotek nexo - do minuty)...'
 $spisObecny = Wczytaj-Spis (Join-Path $Cel 'spis-paczki.csv')
@@ -429,7 +441,6 @@ if (Test-Path (Join-Path $Cel 'NexoDLLs')) {
 }
 $wymianaNexoDlls = ($zmienioneNexoDlls.Count + $nadmiaroweNexoDlls.Count) -gt 0
 
-$spisArchiwizatora = Wczytaj-Spis (Join-Path $wydanie 'spis-archiwizacji.csv')
 $zmianyArchiwizatora = @()
 if ($spisArchiwizatora.Count -gt 0 -and (Test-Path $celArchiwizatora)) {
     $zmianyArchiwizatora = Roznice $spisArchiwizatora (Zmierz $celArchiwizatora $spisArchiwizatora)

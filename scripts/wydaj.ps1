@@ -100,7 +100,7 @@ robocopy $paczkaMostu (Join-Path $nowe 'most') /E /MT:16 /R:1 /W:1 /NP /NFL /NDL
 if ($LASTEXITCODE -ge 8) { Przerwij "kopiowanie paczki mostu do wydania nie powiodlo sie (robocopy $LASTEXITCODE)." }
 robocopy $publishArchiwizatora (Join-Path $nowe 'archiwizacja') /E /R:1 /W:1 /NP /NFL /NDL /NJH /NJS /XD logs temp | Out-Null
 if ($LASTEXITCODE -ge 8) { Przerwij "kopiowanie archiwizatora do wydania nie powiodlo sie (robocopy $LASTEXITCODE)." }
-& (Join-Path $RepoMostu 'scripts\inwentarz-serwera.ps1') -Root (Join-Path $nowe 'archiwizacja') -Out (Join-Path $nowe 'spis-archiwizacji.csv') *> $null
+& (Join-Path $RepoMostu 'scripts\inwentarz-serwera.ps1') -Root (Join-Path $nowe 'archiwizacja') -Out (Join-Path $nowe 'spis-archiwizacji.csv') -WymagajSum *> $null
 Copy-Item (Join-Path $RepoMostu 'scripts\aktualizuj-nexobridge.ps1') $nowe
 Copy-Item (Join-Path $RepoMostu 'scripts\Aktualizuj NexoBridge.cmd') $nowe
 
